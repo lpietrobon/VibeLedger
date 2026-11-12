@@ -15,6 +15,7 @@ from operator import attrgetter
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session, aliased
 
+from app.services.account_domain import spending_activity, is_spending_account
 from app.models.models import (
     Account,
     Item,
@@ -367,6 +368,8 @@ def validate_pair(
     """
     if not txn_a or not txn_b:
         raise ValueError("transaction not found")
+    if not all(is_spending_account(db.get(Account, t.account_id)) for t in (txn_a, txn_b)):
+        raise ValueError("investment or unclassified accounts cannot form spending transfers")
     if txn_a.id == txn_b.id:
         raise ValueError("transfer pair must use two different transactions")
     if txn_a.pending or txn_b.pending:
@@ -473,14 +476,14 @@ def delayed_matches(db, ids):
     """A manual suggestion must remain unique across the entire allowed window."""
     if not ids:
         return {}
-    rows = db.query(Transaction).filter(Transaction.id.in_(ids)).order_by(Transaction.date, Transaction.id).all()
+    rows = spending_activity(db.query(Transaction)).filter(Transaction.id.in_(ids)).order_by(Transaction.date, Transaction.id).all()
     return {a.id: b.id for a, b in _mutual_matches(db, rows, MAX_POSTING_GAP_DAYS, closest=False)}
 
 
 def detect_candidates(db: Session, window_days: int = 3, *, commit=True) -> list[TransferPair]:
     """Suggest mutually closest pairs. Confirmation has a separate evidence threshold."""
     excluded = _paired_ids(db) | active_duplicate_ids(db)
-    rows = db.query(Transaction).filter(Transaction.pending.is_(False)).order_by(Transaction.date, Transaction.id)
+    rows = spending_activity(db.query(Transaction)).filter(Transaction.pending.is_(False)).order_by(Transaction.date, Transaction.id)
     txns = [t for t in rows if t.id not in excluded]
     routes = _approved_routes(db)
     created = []
