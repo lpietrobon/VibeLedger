@@ -1,7 +1,7 @@
 # Blocked / Issues (generated — do not edit by hand)
 
-_Last scan: 2026-12-29T18:50:28+00:00_
+_Last scan: 2026-12-29T18:50:29+00:00_
 
-None.
+- TIME-02: marked done but dependency TIME-01 is not done
 
 Tasks with unfinished dependencies may remain todo; that alone is not an issue.
