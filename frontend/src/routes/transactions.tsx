@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { ArrowDownUp, ChartNoAxesCombined, Download, Edit3, SlidersHorizontal, X } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { DateRangeSelector } from "@/components/finance/DateRangeSelector";
-import { initialDateSelection, validateRange } from "@/lib/dateRange";
+import { initialDateSelection, validateRange, useDateRangeSelection } from "@/lib/dateRange";
 import type { DateRangeSelection } from "@/lib/dateRange";
 import { TransactionTimeline } from "@/components/finance/charts/TransactionTimeline";
 import { SearchBar, SearchChips, splitTokens } from "@/components/finance/SearchBar";
@@ -60,14 +60,7 @@ export default function TransactionsPage() {
   const comparison = urlParams.get("comparison");
   const [query, setQuery] = useState(urlParams.get("query") ?? "");
   const [category, setCategory] = useState(urlParams.get("category") ?? "All");
-  const [dateRange, setDateRange] = useState<DateRangeSelection>(() => {
-    const startDate = urlParams.get("startDate");
-    const endDate = urlParams.get("endDate");
-    if (startDate !== null || endDate !== null) {
-      return { preset: "custom", comparison: "none", startDate: startDate ?? "", endDate: endDate ?? "" };
-    }
-    return initialDateSelection("all");
-  });
+  const [dateRange, setDateRange] = useDateRangeSelection(initialDateSelection("all"));
   const startDate = dateRange.startDate;
   const endDate = dateRange.endDate;
   const [sort, setSort] = useState(urlParams.get("sort") ?? "date");
