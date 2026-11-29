@@ -6,6 +6,22 @@ import { KpiCard } from "@/components/finance/KpiCard";
 import { getInvestmentSummary } from "@/lib/api/client";
 import { formatCurrency, formatDate } from "@/lib/format";
 
+function securityType(value: string | null | undefined) {
+  const normalized = value?.trim().toLowerCase().replace(/[_-]+/g, " ");
+  const labels: Record<string, string> = {
+    equity: "Stock", bond: "Bond", "fixed income": "Fixed income", cash: "Cash",
+    etf: "ETF", "mutual fund": "Mutual fund", "money market": "Money market fund",
+    derivative: "Derivative", loan: "Loan", other: "Other",
+  };
+  return normalized ? labels[normalized] ?? normalized.replace(/\b\w/g, character => character.toUpperCase()) : "Unknown";
+}
+
+function holdingMoney(value: number | null | undefined, currency: string | null) {
+  if (value == null) return "Unavailable";
+  if (currency === "USD") return formatCurrency(value);
+  return `${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency ?? "(currency unknown)"}`;
+}
+
 export default function InvestmentsPage() {
   const [taxFilter, setTaxFilter] = useState("all");
   const [accountId, setAccountId] = useState("");
@@ -22,7 +38,7 @@ export default function InvestmentsPage() {
     {data?.state === "available" ? <>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3"><KpiCard label="Total observed value" value={data.total_value == null ? "Unavailable" : formatCurrency(data.total_value, { compact: true })} tone="net" /><KpiCard label="Gain" value={data.gain == null ? "Not available" : formatCurrency(data.gain, { compact: true })} tone="income" /></div>
       <p className="mt-3 text-xs text-muted-foreground">As of {data.as_of.observed_at ? formatDate(data.as_of.observed_at.slice(0, 10)) : "unknown"} · {data.as_of.provenance ?? "missing"} · {data.completeness} · {data.history_coverage} · effective {data.effective_range.start_date ?? "since tracked"} to {data.effective_range.end_date ?? "latest"} · observed {data.first_observed_date ?? "unknown"} to {data.last_observed_date ?? "unknown"}</p>
-      <div className="mt-4 grid gap-4 md:grid-cols-2"><Section title="Accounts"><ul className="divide-y divide-border">{data.accounts.map(a => <li key={a.account_id} className="flex justify-between gap-3 py-3"><span><span className="block text-sm font-medium">{a.name}</span><span className="text-xs text-muted-foreground">{a.subtype ?? "investment"} · {a.freshness} · {a.coverage}</span></span><span className="text-sm font-semibold">{a.value == null ? "Unavailable" : formatCurrency(a.value)}</span></li>)}</ul></Section><Section title="Holdings"><div className="overflow-x-auto"><table className="w-full text-left text-sm"><caption className="sr-only">Observed investment holdings</caption><thead><tr><th className="py-2">Security</th><th className="py-2">Value</th><th className="py-2">Observed</th></tr></thead><tbody>{data.holdings.map(h => <tr key={`${h.account_id}-${h.security_id}`} className="border-t border-border"><td className="py-2">{h.security_id}</td><td className="py-2">{h.value == null ? "Unavailable" : formatCurrency(h.value)}</td><td className="py-2">{h.observed_at ? formatDate(h.observed_at.slice(0, 10)) : "—"}</td></tr>)}</tbody></table></div></Section></div>
+      <div className="mt-4 grid gap-4 md:grid-cols-2"><Section title="Accounts"><ul className="divide-y divide-border">{data.accounts.map(a => <li key={a.account_id} className="flex justify-between gap-3 py-3"><span><span className="block text-sm font-medium">{a.name}</span><span className="text-xs text-muted-foreground">{a.subtype ?? "investment"} · {a.freshness} · {a.coverage}</span></span><span className="text-sm font-semibold">{a.value == null ? "Unavailable" : formatCurrency(a.value)}</span></li>)}</ul></Section><Section title="Holdings"><p className="mb-2 text-xs text-muted-foreground">Cost basis is the provider-reported total for each holding, not per share or lifetime contributions. Fund types do not describe underlying asset allocation.</p><div className="overflow-x-auto"><table className="w-full text-left text-sm"><caption className="sr-only">Observed investment holdings</caption><thead><tr><th className="py-2">Security</th><th className="py-2">Type</th><th className="py-2">Value</th><th className="py-2">Cost basis</th><th className="py-2">Observed</th></tr></thead><tbody>{data.holdings.map(h => <tr key={`${h.account_id}-${h.security_id}`} className="border-t border-border"><td className="py-2 pr-3"><span className="block font-medium">{h.name || h.ticker_symbol || "Unnamed security"}</span>{h.name && h.ticker_symbol ? <span className="block text-xs text-muted-foreground">{h.ticker_symbol}</span> : null}<span className="block text-xs text-muted-foreground">{data.accounts.find(a => a.account_id === h.account_id)?.name ?? "Account unavailable"}</span></td><td className="py-2 pr-3">{securityType(h.security_type)}</td><td className="py-2 pr-3">{holdingMoney(h.value, h.currency)}</td><td className="py-2 pr-3">{holdingMoney(h.cost_basis, h.currency)}</td><td className="py-2">{h.observed_at ? formatDate(h.observed_at.slice(0, 10)) : "—"}</td></tr>)}</tbody></table></div></Section></div>
       <Section title="Observed value history" className="mt-4"><div className="overflow-x-auto"><table className="w-full text-left text-sm"><caption className="sr-only">Observed value history; exact dates and provenance</caption><thead><tr><th className="py-2">Date</th><th className="py-2">Value</th><th className="py-2">Provenance</th></tr></thead><tbody>{data.history.map((h, i) => <tr key={`${h.account_id}-${h.date}-${i}`} className="border-t border-border"><td className="py-2">{h.date}</td><td className="py-2">{h.value == null ? "Unavailable" : formatCurrency(h.value)}</td><td className="py-2">{h.provenance}</td></tr>)}</tbody></table></div></Section>
     </> : null}
   </AppShell>;

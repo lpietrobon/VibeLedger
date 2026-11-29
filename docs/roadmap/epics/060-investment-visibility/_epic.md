@@ -32,7 +32,7 @@ Extend VibeLedger with a dedicated Investments area for Schwab and Fidelity taxa
 | M5 — Pooled allocation | INV-13–15 | Value-weighted stocks/bonds/cash/other/unknown, including editable fund splits |
 | M6 — Returns and integrated handoff | INV-16–19 | Qualified money-weighted and time-weighted returns for portfolio/account selections and supported windows |
 
-The milestones are incremental, not a promise to withhold balances until returns exist. Allocation can proceed alongside flow work after M3; returns require reconciled flows. Only INV-01 is initially ready. Estimates are deliberately not commitments; refine effort after M1.
+The milestones are incremental, not a promise to withhold balances until returns exist. Allocation can proceed alongside flow work after M3; returns require reconciled flows. The initial plan started with INV-01; current readiness is recorded in the generated registry. Estimates are deliberately not commitments; refine effort after M1.
 
 ## Accounting and performance contract
 
@@ -67,7 +67,17 @@ The preferred candidate is **Investments replacing the largely redundant Overvie
 
 ## Delivery discipline
 
-Each implementation slice has a test-first contract task and an independent verification task. Freeze literal financial expectations before implementation; record red/green commands, source commits, evidence and limitations in append-only task logs. Independent verification must be performed by someone other than the implementer when these tasks execute. Use synthetic/redacted fixtures, not committed personal holdings or credentials. Releases require API-level spending isolation and actual UI verification, not merely mocks or screenshots. This epic creation is documentation only: all tasks remain todo and unassigned; no provider access, schema migration, code change or deployment is claimed.
+Each implementation slice has a test-first contract task and an independent verification task. Freeze literal financial expectations before implementation; record red/green commands, source commits, evidence and limitations in append-only task logs. Independent verification must be performed by someone other than the implementer when these tasks execute. Use synthetic/redacted fixtures, not committed personal holdings or credentials. Releases require API-level spending isolation and actual UI verification, not merely mocks or screenshots. The original epic creation was documentation-only. Current implementation and release status are recorded below and in task execution logs; completed development is not a production release.
+
+## Current checkpoint — 2026-11-29
+
+- Schwab consent on the existing connection and server-side spending isolation are deployed. Fidelity remains unvalidated.
+- Isolated investment ingestion and initial visibility are implemented on `feat/investment-visibility`. A temporary preview uses a separate database with automatic/live sync disabled; the owner authorized a one-time Schwab pull into that copy. Production has not received the ingestion/UI rollout.
+- Holdings now expose readable security names/tickers, provider instrument types, and total cost basis per holding/account. Missing basis is unavailable, not zero; instrument type is not fund look-through allocation. No tax-lot or realized-return feature is claimed.
+- Live activity history is unexpectedly short despite a two-year paginated request. Complete external-flow history and historical valuations are not established. Preserve observed-only coverage; do not derive contributions from cost basis or present unsupported performance.
+- INV-09 remains **in progress / not release-approved**: prior independent findings and responsive interaction verification must be closed against the current source. A reachable preview and owner feedback are not equivalent to independent acceptance.
+- M4–M6 remain future execution: contribution/growth charts, pooled exposure, and validated returns. Provider-history investigation must not be confused with a blocker to all fixture-driven development.
+
 
 ## Revision Log
 
