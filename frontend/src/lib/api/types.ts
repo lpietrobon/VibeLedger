@@ -4,7 +4,7 @@ export type InvestmentSummary = {
   accounts: Array<{ account_id: number; name: string; subtype?: string | null; value: Money | null; currency: string | null; valuation_status: string; coverage: string; freshness: string; observed_at: string | null }>;
   total_value: Money | null;
   currency: string | null;
-  holdings: Array<{ account_id: number; security_id: string; quantity: number | null; value: Money | null; currency: string | null; observed_at: string | null }>;
+  holdings: Array<{ account_id: number; security_id: string; name?: string | null; ticker_symbol?: string | null; security_type?: string | null; cost_basis?: Money | null; quantity: number | null; value: Money | null; currency: string | null; observed_at: string | null }>;
   history: Array<{ account_id: number; date: string; value: Money | null; currency: string | null; provenance: string; observed_at: string | null }>;
   state: "not_connected" | "empty" | "available";
   as_of: { provenance: string | null; observed_at: string | null };

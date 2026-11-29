@@ -210,6 +210,21 @@ class InvestmentSyncService:
         db.get(InvestmentSyncState,item_id).account_ids_json=encoded(ids)
 
 
+def holding_details(holding, security):
+    metadata = json.loads(security.raw_json) if security else {}
+    raw = json.loads(holding.raw_json)
+    def label(key):
+        value = metadata.get(key)
+        return value.strip() if isinstance(value, str) and value.strip() else None
+    try:
+        basis = number(raw.get('cost_basis'))
+    except ValueError:
+        basis = None
+    return {'name': label('name'), 'ticker_symbol': label('ticker_symbol'),
+            'security_type': label('type'),
+            'cost_basis': float(basis) if basis is not None else None}
+
+
 def investment_summary(db, start_date=None, end_date=None, account_ids=None, tax_filter='all'):
     now=utcnow().replace(tzinfo=timezone.utc); accounts=[]; holdings=[]; history=[]; total=Decimal(0); complete=True
     query = db.query(Account).filter(Account.type.in_(INVESTMENT_TYPES)).order_by(Account.id)
@@ -245,9 +260,9 @@ def investment_summary(db, start_date=None, end_date=None, account_ids=None, tax
                          'freshness':'fresh' if fresh else 'stale' if observed else 'missing',
                          'observed_at':observed.isoformat() if observed else None})
         if value is not None:
-            holdings.extend({'account_id':a.id, 'security_id':h.security_id, 'quantity':float(h.quantity) if h.quantity is not None else None,
+            holdings.extend({**holding_details(h, security), 'account_id':a.id, 'security_id':h.security_id, 'quantity':float(h.quantity) if h.quantity is not None else None,
                              'value':float(h.value) if h.value is not None else None, 'currency':h.currency, 'observed_at':h.observed_at.isoformat() if h.observed_at else None}
-                            for h in db.query(InvestmentHolding).filter_by(account_id=a.id, is_current=True).all())
+                            for h, security in db.query(InvestmentHolding, InvestmentSecurity).outerjoin(InvestmentSecurity, InvestmentHolding.security_id == InvestmentSecurity.security_id).filter(InvestmentHolding.account_id == a.id, InvestmentHolding.is_current.is_(True)).all())
         valuations = db.query(InvestmentValuation).filter_by(account_id=a.id).order_by(InvestmentValuation.as_of_date.asc())
         for v in valuations:
             if (start_date is None or v.as_of_date >= start_date) and (end_date is None or v.as_of_date <= end_date):
