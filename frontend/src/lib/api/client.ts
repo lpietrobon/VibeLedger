@@ -421,8 +421,9 @@ export function applySuggestion(query: string, replaceToken: string, value: stri
   const base = replaceToken ? query.slice(0, query.length - replaceToken.length) : query;
   const needsSpace = base && !base.endsWith(" ");
   const joined = `${base}${needsSpace ? " " : ""}${value}`;
-  // Field tokens end with ":" and still need a value typed; others complete a term.
-  return joined.endsWith(":") ? joined : `${joined} `;
+  // Field prefixes and bare amount operators still need a value in the same token.
+  const expectsValue = value.endsWith(":") || value === ">" || value === "<";
+  return expectsValue ? joined : `${joined} `;
 }
 
 type AnnotationPayload = {
