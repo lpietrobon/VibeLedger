@@ -243,6 +243,11 @@ describe("applySuggestion", () => {
     expect(applySuggestion("cat", "cat", "category:")).toBe("category:");
   });
 
+  it("leaves amount operators open for a number", () => {
+    expect(applySuggestion("", "", ">")).toBe(">");
+    expect(applySuggestion("coffee amount", "amount", "<")).toBe("coffee <");
+  });
+
   it("replaces the in-progress token, preserving earlier terms", () => {
     expect(applySuggestion("coffee merchant:blu", "merchant:blu", 'merchant:"Blue Bottle"')).toBe(
       'coffee merchant:"Blue Bottle" ',
