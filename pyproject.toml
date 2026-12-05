@@ -12,7 +12,7 @@ dependencies = [
   "httpx>=0.27.0",
   "jinja2>=3.1.0",
   "cryptography>=42.0.0",
-  "plaid-python>=16.0.0",
+  "plaid-python>=16.0.0,<48", # SDK 48 removes the plaid.model imports used by the adapter.
 ]
 
 [project.optional-dependencies]
