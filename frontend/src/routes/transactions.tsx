@@ -1,12 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { ArrowDownUp, Edit3, X } from "lucide-react";
+import { ArrowDownUp, ChartNoAxesCombined, Download, Edit3, SlidersHorizontal, X } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { DateRangeSelector } from "@/components/finance/DateRangeSelector";
 import { initialDateSelection, validateRange } from "@/lib/dateRange";
 import type { DateRangeSelection } from "@/lib/dateRange";
-import { Section } from "@/components/finance/Section";
-import { SearchBar, SearchChips } from "@/components/finance/SearchBar";
+import { TransactionTimeline } from "@/components/finance/charts/TransactionTimeline";
+import { SearchBar, SearchChips, splitTokens } from "@/components/finance/SearchBar";
 import { TransactionRow } from "@/components/finance/TransactionRow";
 import { AnnotationSheet, BatchAnnotationSheet } from "@/components/finance/AnnotationSheet";
 import { Sheet } from "@/components/layout/Sheet";
@@ -23,6 +23,7 @@ import {
 import type { DuplicateCorrection, Transaction } from "@/lib/api/types";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { useAccountScopeQuery } from "@/lib/accountScope";
+import { downloadTransactionCsv } from "@/lib/transactionCsv";
 import { invalidateLedger } from "@/lib/api/cache";
 
 const basePath = import.meta.env.BASE_URL.replace(/\/+$/, "");
@@ -80,14 +81,24 @@ export default function TransactionsPage() {
   const [duplicateError, setDuplicateError] = useState<string | null>(null);
   const [duplicateFeedback, setDuplicateFeedback] = useState<string | null>(null);
   const [onlyUnreviewed, setOnlyUnreviewed] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [searchPending, setSearchPending] = useState(false);
+  const applySearch = (next: string) => {
+    setQuery(next);
+    setSearchPending(false);
+  };
+  const [timelineOpen, setTimelineOpen] = useState(false);
+  const activeFilterCount = splitTokens(query).length + Number(category !== "All")
+    + Number(dateRange.preset !== "all") + Number(onlyUnreviewed);
   const accountScopeQuery = useAccountScopeQuery();
-  const limit = filter || startDate || endDate || category !== "All" || query || accountScopeQuery ? 500 : 100;
-  const serverQuery = [filter ? FILTER_QUERY[filter] : "", accountScopeQuery, query]
+  const limit = filter || startDate || endDate || category !== "All" || query || accountScopeQuery || onlyUnreviewed ? 500 : 100;
+  const serverQuery = [filter ? FILTER_QUERY[filter] : "", accountScopeQuery, query, onlyUnreviewed ? "is:unreviewed" : ""]
     .filter(Boolean)
     .join(" ");
 
+  const validDateRange = validateRange(dateRange, dateRange.preset === "all");
   const tx = useQuery({
-    enabled: validateRange(dateRange, dateRange.preset === "all"),
+    enabled: validDateRange,
     queryKey: ["all-tx", serverQuery, category, startDate, endDate, limit, sort, order],
     queryFn: () => getTransactions({
       query: serverQuery, category, startDate, endDate, limit,
@@ -106,14 +117,7 @@ export default function TransactionsPage() {
     [duplicateCorrections.data?.items],
   );
 
-  const items = useMemo(() => {
-    const filtered = (tx.data?.items ?? []).filter((t) => {
-      if (onlyUnreviewed && t.annotation.reviewed) return false;
-      return true;
-    });
-
-    return filtered;
-  }, [onlyUnreviewed, tx.data?.items]);
+  const items = tx.data?.items ?? [];
 
   const clearFilter = () => {
     window.history.replaceState(null, "", `${basePath}/transactions`);
@@ -210,18 +214,64 @@ export default function TransactionsPage() {
     if (related) setSelected(related);
   };
 
+  const dateControl = <DateRangeSelector value={dateRange} onChange={setDateRange} allowAll compact />;
+  const categoryControl = (
+          <select
+            aria-label="Category"
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+            className="h-10 w-full min-w-0 rounded-md border border-input bg-background px-2 text-sm lg:h-9"
+          >
+            <option value="All">All categories</option>
+            {category !== "All" && !CATEGORIES.includes(category) ? (
+              <option value={category}>{category}</option>
+            ) : null}
+            {CATEGORY_GROUPS.map((group) => (
+              <optgroup key={group.label} label={group.label}>
+                {group.options.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+  );
+  const sortBy = (field: "date" | "amount") => {
+    setSort(field);
+    setOrder(sort === field && order === "desc" ? "asc" : "desc");
+  };
+  const sortDirection = (field: string) => sort === field ? (order === "asc" ? "ascending" : "descending") : "none";
+
   return (
     <AppShell>
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">Transactions</h1>
-          <p className="text-sm text-muted-foreground">
-            {tx.data ? `${items.length} shown · ${tx.data.total} total` : "Loading…"}
-          </p>
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+          <h1 className="font-semibold tracking-tight sm:text-xl">Transactions</h1>
+          <span className="text-xs text-muted-foreground" aria-live="polite">
+            {tx.data
+              ? `${items.length.toLocaleString()}${tx.data.total > items.length ? ` of ${tx.data.total.toLocaleString()}` : ""} shown`
+              : tx.isError ? "" : "Loading…"}
+          </span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button type="button" onClick={() => downloadTransactionCsv(items)}
+            disabled={!items.length || !validDateRange || searchPending || tx.isFetching || tx.isError}
+            aria-label="Download CSV" title="Download the rows shown as CSV"
+            className="inline-flex h-9 items-center gap-1.5 rounded-md border border-input px-2 text-sm hover:bg-secondary disabled:opacity-40">
+            <Download className="h-4 w-4" aria-hidden />
+            <span className="hidden sm:inline">Download CSV</span>
+          </button>
+          <button type="button" onClick={() => setTimelineOpen((open) => !open)} aria-expanded={timelineOpen}
+            aria-controls={timelineOpen ? "transaction-timeline" : undefined} aria-label="Timeline"
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-input px-2 text-sm hover:bg-secondary aria-expanded:bg-secondary">
+            <ChartNoAxesCombined className="h-4 w-4" aria-hidden />
+            <span className="hidden sm:inline">Timeline</span>
+          </button>
         </div>
       </div>
 
-      <Section title="All activity">
+      <section aria-label="Transaction results">
         {tx.isError ? (
           <p role="alert" className="mb-3 text-sm text-red-600">Could not load transactions: {tx.error.message}</p>
         ) : null}
@@ -243,64 +293,58 @@ export default function TransactionsPage() {
             {comparison ? ` · ${comparison} period` : ""}{source ? ` · from ${source}` : ""}.
           </div>
         ) : null}
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          <SearchBar value={query} onChange={setQuery} placeholder="Search or filter transactions…" />
-          <select
-            value={category}
-            onChange={(e) => setCategory(e.target.value)}
-            className="h-10 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-sm md:h-9 md:flex-none"
-          >
-            <option value="All">All categories</option>
-            {category !== "All" && !CATEGORIES.includes(category) ? (
-              <option value={category}>{category}</option>
-            ) : null}
-            {CATEGORY_GROUPS.map((group) => (
-              <optgroup key={group.label} label={group.label}>
-                {group.options.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
-          <div className="w-full"><DateRangeSelector value={dateRange} onChange={setDateRange} allowAll allowComparison={false} /></div>
-          <div className="inline-flex h-10 min-w-0 flex-1 items-center rounded-md border border-input bg-background text-sm md:h-9 md:flex-none">
-            <ArrowDownUp className="ml-2 h-4 w-4 text-muted-foreground" />
-            <select
-              value={`${sort}:${order}`}
-              onChange={(e) => {
-                const [nextSort, nextOrder] = e.target.value.split(":");
-                setSort(nextSort);
-                setOrder(nextOrder);
-              }}
-              aria-label="Sort transactions"
-              className="h-full bg-transparent px-2 text-sm outline-none"
-            >
-              <option value="date:desc">Newest</option>
-              <option value="date:asc">Oldest</option>
-              <option value="amount:desc">Highest price</option>
-              <option value="amount:asc">Lowest price</option>
-            </select>
-          </div>
-          <button
-            onClick={() => setOnlyUnreviewed((v) => !v)}
-            className={
-              "h-10 shrink-0 rounded-md border px-3 text-xs font-medium transition-colors md:h-9 " +
-              (onlyUnreviewed
-                ? "border-amber-300 bg-amber-50 text-amber-800"
-                : "border-input text-muted-foreground hover:bg-secondary")
-            }
-          >
+        <div className="flex items-center gap-2">
+          <SearchBar value={query} onChange={applySearch} onDraftChange={(draft) => setSearchPending(draft !== query)} placeholder="Search transactions…"
+            className="min-w-0 flex-1" showMobileFacets={false} />
+          <div className="hidden w-32 shrink-0 lg:block">{dateControl}</div>
+          <div className="hidden w-40 shrink-0 lg:block">{categoryControl}</div>
+          <button type="button" onClick={() => setOnlyUnreviewed((v) => !v)} aria-pressed={onlyUnreviewed}
+            className={`hidden shrink-0 rounded-md border px-3 text-sm lg:block lg:h-9 ${onlyUnreviewed ? "border-amber-300 bg-amber-50 text-amber-800" : "border-input hover:bg-secondary"}`}>
             Needs review
           </button>
+          <button type="button" onClick={() => setFiltersOpen(true)}
+            className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-md border border-input px-3 text-sm lg:hidden">
+            <SlidersHorizontal className="h-4 w-4" aria-hidden />
+            Filters{activeFilterCount ? ` (${activeFilterCount})` : ""}
+          </button>
         </div>
-
-        <SearchChips query={query} onChange={setQuery} />
-
-        {items.length ? (
-          <div className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-border bg-secondary/30 px-2 py-2 text-sm">
-            <label className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+        {dateRange.preset === "custom" && !source && (
+          <p className="mt-1 text-xs text-muted-foreground">{startDate} – {endDate}</p>
+        )}
+        {query && <div className="mt-2 hidden lg:block"><SearchChips query={query} onChange={applySearch} /></div>}
+        {timelineOpen && <TransactionTimeline items={items} total={tx.data?.total ?? items.length} />}
+        {filtersOpen && (
+          <Sheet title="Transaction filters" onClose={() => setFiltersOpen(false)}>
+            <div className="space-y-3 p-4">
+              <label className="block space-y-1 text-sm"><span>Date range</span>{dateControl}</label>
+              {dateRange.preset === "custom" && <p className="text-xs text-muted-foreground">{startDate} – {endDate}</p>}
+              <label className="block space-y-1 text-sm"><span>Category</span>{categoryControl}</label>
+              <label className="block space-y-1 text-sm">
+                <span>Sort</span>
+                <select aria-label="Sort transactions" value={`${sort}:${order}`}
+                  onChange={(event) => {
+                    const [nextSort, nextOrder] = event.target.value.split(":");
+                    setSort(nextSort);
+                    setOrder(nextOrder);
+                  }}
+                  className="h-10 w-full rounded-md border border-input bg-background px-2">
+                  <option value="date:desc">Newest</option>
+                  <option value="date:asc">Oldest</option>
+                  <option value="amount:desc">Highest price</option>
+                  <option value="amount:asc">Lowest price</option>
+                </select>
+              </label>
+              <label className="flex min-h-10 items-center gap-2 text-sm">
+                <input type="checkbox" checked={onlyUnreviewed} onChange={(event) => setOnlyUnreviewed(event.target.checked)} />
+                Needs review
+              </label>
+              <SearchChips query={query} onChange={applySearch} />
+            </div>
+          </Sheet>
+        )}
+        {selectedCount > 0 ? (
+          <div className="fixed inset-x-0 bottom-[calc(3.25rem+env(safe-area-inset-bottom))] z-30 flex flex-wrap items-center gap-2 border border-border bg-background px-2 py-2 text-sm shadow-lg md:static md:mt-2 md:rounded-md md:shadow-none">
+            <label className="flex items-center gap-2 text-xs font-medium text-muted-foreground md:hidden">
               <input
                 type="checkbox"
                 checked={allVisibleSelected}
@@ -358,7 +402,7 @@ export default function TransactionsPage() {
         ) : null}
 
         {/* Mobile: rows. Desktop: table. */}
-        <div className="md:hidden -mx-4 -mb-4">
+        <div className={`mt-2 -mx-4 border-t border-border md:hidden ${selectedCount ? "pb-24" : ""}`}>
           {items.map((t) => (
             <div key={t.id} className="flex items-stretch border-b border-border">
               <label className="grid w-11 shrink-0 place-items-center">
@@ -386,7 +430,7 @@ export default function TransactionsPage() {
           ) : null}
         </div>
 
-        <div className="hidden md:block">
+        <div className="mt-2 hidden md:block">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border text-left text-[11px] uppercase tracking-wide text-muted-foreground">
@@ -399,12 +443,20 @@ export default function TransactionsPage() {
                     className="h-4 w-4"
                   />
                 </th>
-                <th className="py-2 font-medium">Date</th>
+                <th className="py-2 font-medium" aria-sort={sortDirection("date")}>
+                  <button type="button" onClick={() => sortBy("date")} className="inline-flex items-center gap-1 uppercase hover:text-foreground">
+                    Date <span aria-hidden>{sort === "date" ? (order === "asc" ? "↑" : "↓") : <ArrowDownUp className="h-3 w-3" />}</span>
+                  </button>
+                </th>
                 <th className="py-2 font-medium">Merchant</th>
                 <th className="py-2 font-medium">Category</th>
                 <th className="py-2 font-medium">Account</th>
                 <th className="py-2 font-medium">Source</th>
-                <th className="py-2 text-right font-medium">Amount</th>
+                <th className="py-2 text-right font-medium" aria-sort={sortDirection("amount")}>
+                  <button type="button" onClick={() => sortBy("amount")} className="inline-flex items-center gap-1 uppercase hover:text-foreground">
+                    Amount <span aria-hidden>{sort === "amount" ? (order === "asc" ? "↑" : "↓") : <ArrowDownUp className="h-3 w-3" />}</span>
+                  </button>
+                </th>
                 <th className="py-2 text-right font-medium">Status</th>
               </tr>
             </thead>
@@ -502,7 +554,7 @@ export default function TransactionsPage() {
             </div>
           ) : null}
         </div>
-      </Section>
+      </section>
 
       <AnnotationSheet
         tx={selected}
