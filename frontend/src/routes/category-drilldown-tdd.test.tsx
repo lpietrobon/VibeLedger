@@ -266,8 +266,7 @@ describe("PI-13 frozen category drilldown contract", () => {
     expect(host.textContent).toContain("food-refund");
     expect(host.textContent).toContain("food-charge-2");
     expect(host.textContent).toContain("food-charge-1");
-    expect(host.querySelector('button[aria-label="Custom period"]')?.getAttribute("aria-pressed")).toBe("true");
-    expect((host.querySelector('select[aria-label="Sort transactions"]') as HTMLSelectElement).value)
-      .toBe("date:desc");
+    expect(host.querySelector<HTMLSelectElement>('select[aria-label="Date range"]')?.value).toBe("custom");
+    expect(host.querySelector('th[aria-sort="descending"]')?.textContent).toContain("Date");
   });
 });

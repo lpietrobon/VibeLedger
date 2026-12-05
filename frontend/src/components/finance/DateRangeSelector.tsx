@@ -16,10 +16,11 @@ function monthGrid(month: string): Array<string | null> {
     ...Array.from({ length: days }, (_, i) => month + "-" + String(i + 1).padStart(2, "0"))];
 }
 
-export function DateRangeSelector({ value, onChange, allowAll = false }: {
+export function DateRangeSelector({ value, onChange, allowAll = false, compact = false }: {
   value: DateRangeSelection;
   onChange: (next: DateRangeSelection) => void;
   allowAll?: boolean;
+  compact?: boolean;
   /** Comparison selection is derived from the preset, not displayed as another dropdown. */
   allowComparison?: boolean;
 }) {
@@ -57,6 +58,20 @@ export function DateRangeSelector({ value, onChange, allowAll = false }: {
     .toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
   return (
     <>
+      {compact ? (
+        <select
+          aria-label="Date range"
+          value={value.preset}
+          onChange={(event) => selectPreset(event.target.value === "edit-custom" ? "custom" : event.target.value as DatePreset)}
+          className="h-10 w-full rounded-md border border-input bg-background px-2 text-sm lg:h-9"
+        >
+          {allowAll && <option value="all">All dates</option>}
+          {RANGE_PRESETS.map(({ value: preset, label }) => (
+            <option key={preset} value={preset}>{label}</option>
+          ))}
+          {value.preset === "custom" && <option value="edit-custom">Edit custom dates…</option>}
+        </select>
+      ) : (
       <div className="flex w-full gap-1 rounded-lg bg-secondary/70 p-1" role="group" aria-label="Reporting date range">
         {RANGE_PRESETS.map(({value: preset, label}) => (
           <button type="button" key={preset} aria-label={label + " period"} aria-pressed={value.preset === preset}
@@ -73,8 +88,9 @@ export function DateRangeSelector({ value, onChange, allowAll = false }: {
           All
         </button> : null}
       </div>
+      )}
       {open ? (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/35 p-0 sm:items-center sm:p-4"
+        <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/35 p-0 sm:items-center sm:p-4"
           onMouseDown={(event) => { if (event.target === event.currentTarget) setOpen(false); }}>
           <div role="dialog" aria-modal="true" aria-label="Select custom date range"
             className="w-full max-w-md rounded-t-2xl bg-background p-4 shadow-xl sm:rounded-xl">

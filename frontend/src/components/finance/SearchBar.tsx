@@ -12,12 +12,16 @@ import type { SearchSuggestion } from "@/lib/api/types";
 export function SearchBar({
   value,
   onChange,
+  onDraftChange,
   placeholder = "Search or filter…",
+  showMobileFacets = true,
   className = "w-full md:w-auto md:flex-1 md:min-w-[240px]",
 }: {
   value: string;
   onChange: (next: string) => void;
+  onDraftChange?: (draft: string) => void;
   placeholder?: string;
+  showMobileFacets?: boolean;
   /** Defaults to full width on mobile so the dropdown has room to breathe. */
   className?: string;
 }) {
@@ -77,7 +81,11 @@ export function SearchBar({
           <input
             ref={inputRef}
             value={draft}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(event) => {
+              const next = event.target.value;
+              setDraft(next);
+              onDraftChange?.(next);
+            }}
             onFocus={() => setOpen(true)}
             onKeyDown={(e) => {
               if (e.key === "Escape") setOpen(false);
@@ -100,13 +108,13 @@ export function SearchBar({
             </button>
           ) : null}
         </div>
-        <button
+        {showMobileFacets ? <button
           onClick={() => setSheetOpen(true)}
           aria-label="Show filters"
           className="grid h-10 w-10 shrink-0 place-items-center rounded-md border border-input hover:bg-secondary md:hidden"
         >
           <SlidersHorizontal className="h-4 w-4 text-muted-foreground" />
-        </button>
+        </button> : null}
       </div>
 
       {/* Dropdown: fields when between tokens, real values inside one. */}
