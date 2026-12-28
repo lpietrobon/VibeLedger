@@ -26,7 +26,7 @@ const NAV = [
 
 const basePath = import.meta.env.BASE_URL.replace(/\/+$/, "");
 
-function appHref(path: string) {
+export function appHref(path: string) {
   return `${basePath}${path}`;
 }
 

@@ -16,11 +16,13 @@ function monthGrid(month: string): Array<string | null> {
     ...Array.from({ length: days }, (_, i) => month + "-" + String(i + 1).padStart(2, "0"))];
 }
 
-export function DateRangeSelector({ value, onChange, allowAll = false, compact = false, allowComparison = true }: {
+export function DateRangeSelector({ value, onChange, allowAll = false, compact = false, allowComparison = true, presets, allLabel = "All" }: {
   value: DateRangeSelection;
   onChange: (next: DateRangeSelection) => void;
   allowAll?: boolean;
   compact?: boolean;
+  presets?: ReadonlyArray<DatePreset>;
+  allLabel?: string;
   /** Hide comparison controls on non-comparative Activity views. */
   allowComparison?: boolean;
 }) {
@@ -76,15 +78,15 @@ export function DateRangeSelector({ value, onChange, allowAll = false, compact =
           onChange={(event) => selectPreset(event.target.value === "edit-custom" ? "custom" : event.target.value as DatePreset)}
           className="h-10 w-full rounded-md border border-input bg-background px-2 text-sm lg:h-9"
         >
-          {allowAll && <option value="all">All dates</option>}
-          {RANGE_PRESETS.map(({ value: preset, label }) => (
+          {allowAll && <option value="all">{allLabel}</option>}
+          {RANGE_PRESETS.filter(({ value }) => !presets || presets.includes(value)).map(({ value: preset, label }) => (
             <option key={preset} value={preset}>{label}</option>
           ))}
           {value.preset === "custom" && <option value="edit-custom">Edit custom dates…</option>}
         </select>
       ) : (
       <div className="flex w-full gap-1 rounded-lg bg-secondary/70 p-1" role="group" aria-label="Reporting date range">
-        {RANGE_PRESETS.map(({value: preset, label}) => (
+        {RANGE_PRESETS.filter(({ value }) => !presets || presets.includes(value)).map(({value: preset, label}) => (
           <button type="button" key={preset} aria-label={label + " period"} aria-pressed={value.preset === preset}
             onClick={() => selectPreset(preset)}
             className={"min-w-0 flex-1 rounded-md px-1 py-2 text-xs font-medium transition-colors sm:px-3 sm:text-sm " +
@@ -92,11 +94,11 @@ export function DateRangeSelector({ value, onChange, allowAll = false, compact =
             {label}
           </button>
         ))}
-        {allowAll ? <button type="button" aria-label="All time period" aria-pressed={value.preset === "all"}
+        {allowAll ? <button type="button" aria-label={allLabel === "All" ? "All time period" : allLabel + " period"} aria-pressed={value.preset === "all"}
           onClick={() => selectPreset("all")}
           className={"rounded-md px-2 py-2 text-xs " +
             (value.preset === "all" ? "bg-primary text-primary-foreground" : "hover:bg-background/60")}>
-          All
+          {allLabel}
         </button> : null}
       </div>
       )}
@@ -113,7 +115,7 @@ export function DateRangeSelector({ value, onChange, allowAll = false, compact =
       </div>
       {!validateRange(draft, value.preset === "all") ? <p role="status">Enter a valid From–To range.</p> : null}
       <p className="text-xs text-muted-foreground">
-        {value.preset === "all" ? "All time" : value.startDate + " – " + value.endDate}
+        {value.preset === "all" ? (allLabel === "All" ? "All time" : allLabel) : value.startDate + " – " + value.endDate}
         {allowComparison && prior ? <>; comparison {prior.startDate} – {prior.endDate}
           {days(value.startDate, value.endDate) !== days(prior.startDate, prior.endDate)
             ? " (unequal duration: " + dayLabel(days(value.startDate, value.endDate)) + " vs " + dayLabel(days(prior.startDate, prior.endDate)) + ")" : null}

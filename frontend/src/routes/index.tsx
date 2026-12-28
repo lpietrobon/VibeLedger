@@ -1,5 +1,5 @@
 import { PaymentNotice } from "@/components/finance/PaymentNotice";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, ChevronRight } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
@@ -33,6 +33,12 @@ function appHref(path: string) {
 }
 
 export default function OverviewPage() {
+  useEffect(() => {
+    if (window.location.hash === "#needs-attention") {
+      document.getElementById("needs-attention")?.scrollIntoView();
+    }
+  }, []);
+
   const [accountIds] = useAccountScope();
   const [dateRange, setDateRange] = useDateRangeSelection({    ...initialDateSelection("current-month"), comparison: "previous-month",
   });
@@ -156,6 +162,7 @@ export default function OverviewPage() {
           </div>
         </Section>
 
+        <div id="needs-attention" className="scroll-mt-20">
         <Section title="Needs attention">
           <a href={basePath + "/data-health"} className="block pb-3 text-sm underline">All accounting issues and checks</a>
           {s ? (
@@ -185,6 +192,7 @@ export default function OverviewPage() {
             <div className="h-32 animate-pulse rounded bg-secondary" />
           )}
         </Section>
+        </div>
       </div>
 
       <div className="mt-4 grid gap-4 lg:grid-cols-2">

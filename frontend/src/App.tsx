@@ -48,6 +48,7 @@ const ROUTES: Record<string, React.ComponentType> = {
   "/": SpendingPage,
   "/spending": SpendingPage,
   "/overview": InvestmentsPage,
+  "/review": OverviewPage,
   "/investments": InvestmentsPage,
   "/transactions": TransactionsPage,
   "/accounts": AccountsPage,

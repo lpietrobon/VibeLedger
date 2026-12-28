@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { Section } from "@/components/finance/Section";
-import { ChevronRight, RefreshCw, Tag, Filter, Plus, PieChart } from "lucide-react";
+import { ChevronRight, RefreshCw, Tag, Filter, Plus, PieChart, ClipboardCheck } from "lucide-react";
 import { syncAllAccounts } from "@/lib/api/client";
 
 const basePath = import.meta.env.BASE_URL.replace(/\/+$/, "");
 
 const ITEMS = [
+  { label: "Needs attention", icon: ClipboardCheck, hint: "Review transactions and transfers", href: "/review#needs-attention" },
   { label: "Insights", icon: PieChart, hint: "Sankey, movers & heatmap", href: "/insights" },
   { label: "Category rules", icon: Tag, hint: "Create & apply", href: "/rules" },
   { label: "Transfer detection", icon: Filter, hint: "Confirm pairs", href: "/transfers" },
