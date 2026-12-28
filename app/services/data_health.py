@@ -32,6 +32,7 @@ def check_membership(db):
 
 
 def health(db):
+    revision = db.scalar(text("SELECT version FROM ledger_revision WHERE id=1"))
     now = utcnow()
     cutoff = now - timedelta(hours=48)
     checks, issues, decisions = [], [], []
@@ -157,4 +158,4 @@ def health(db):
     for issue in issues + decisions:
         issue["records"] = [dict(id=k, **evidence.get(k, {})) for k in issue["ids"] + (
             [issue["match"]] if "match" in issue else [])]
-    return dict(checked_at=now.isoformat() + "Z", checks=checks, issues=issues, decisions=decisions)
+    return dict(revision=revision, checked_at=now.isoformat() + "Z", checks=checks, issues=issues, decisions=decisions)

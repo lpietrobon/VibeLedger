@@ -363,3 +363,26 @@ def test_mutating_pages_restart_at_initial_cursor():
     result = client.sync_transactions("mock", "initial")
     assert seen == ["initial", "partial", "initial"]
     assert result["removed"] == [{"transaction_id": "3"}]
+
+
+def test_revision_blocks_stale_actions_and_survives_migration():
+    with book() as b:
+        out = b.add("Autopay", "bank", 30, "11-02", CARD)
+        b.refresh()
+        path = "/analytics/data-health"
+        old = b.get(path)["revision"]
+        b.add("New record", "bank", 8, "11-03")
+        b.refresh()
+        apply_patches(b.db.get_bind())
+        apply_patches(b.db.get_bind())
+        current = b.get(path)["revision"]
+        def decide(revision):
+            return b.client.patch(f"/transactions/{out.id}/annotation",
+                                  headers={"X-Ledger-Revision": str(revision)},
+                                  json={"payment_kind": "external"})
+        assert current > old
+        assert decide(old).status_code == 409
+        assert b.totals() == (8, 0)
+        b.db.rollback()
+        assert decide(current).is_success
+        assert b.totals() == (38, 0)

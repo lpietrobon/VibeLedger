@@ -381,3 +381,17 @@ def apply_patches(engine: Engine) -> None:
             ))
 
     _purge_orphan_transaction_rows(engine)
+
+    # SQLite runs triggers in the writer transaction, including savepoints.
+    # A failed batch therefore cannot publish a new financial revision.
+    with engine.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE IF NOT EXISTS ledger_revision "
+                             "(id INTEGER PRIMARY KEY, version INTEGER NOT NULL)")
+        conn.exec_driver_sql("INSERT OR IGNORE INTO ledger_revision VALUES (1, 0)")
+        for table in ("transactions", "transaction_annotations", "items", "accounts",
+                      "transfer_pairs", "duplicate_corrections", "rejected_transfer_pairs"):
+            for event in ("INSERT", "UPDATE", "DELETE"):
+                conn.exec_driver_sql(
+                    f"CREATE TRIGGER IF NOT EXISTS ledger_{table}_{event} AFTER {event} ON {table} "
+                    "BEGIN UPDATE ledger_revision SET version = version + 1 WHERE id = 1; END"
+                )

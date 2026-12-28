@@ -10,7 +10,7 @@ import os
 import subprocess
 import time
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import HTMLResponse
 from sqlalchemy import case, func, or_, select, text
 from sqlalchemy.orm import Session
@@ -185,6 +185,17 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+def current_review(db: Session = Depends(get_db), x_ledger_revision: int | None = Header(None)):
+    if x_ledger_revision is None:
+        return
+    # Acquire the SQLite write lock before checking, through the caller's commit.
+    matched = db.execute(text(
+        "UPDATE ledger_revision SET version=version WHERE id=1 AND version=:version"
+    ), {"version": x_ledger_revision})
+    if not matched.rowcount:
+        raise HTTPException(409, "Ledger changed. Refresh before deciding.")
 
 
 @router.get("/health")
@@ -365,7 +376,7 @@ def connect_session_status(session_token: str, db: Session = Depends(get_db)):
     }
 
 
-@router.post("/items/{item_id}/remove")
+@router.post("/items/{item_id}/remove", dependencies=[Depends(current_review)])
 def remove_item(item_id: int, db: Session = Depends(get_db)):
     item = db.query(Item).filter(Item.id == item_id).first()
     if not item:
@@ -879,7 +890,7 @@ def list_transactions(
     }
 
 
-@router.patch("/transactions/{transaction_id}/annotation")
+@router.patch("/transactions/{transaction_id}/annotation", dependencies=[Depends(current_review)])
 def patch_annotation(transaction_id: int, payload: PatchAnnotationRequest, db: Session = Depends(get_db)):
     tx = db.query(Transaction).filter(Transaction.id == transaction_id).first()
     if not tx:
@@ -2425,7 +2436,7 @@ def transfers_list(
     return {"total": total, "pending": pending, "items": items}
 
 
-@router.post("/transfers")
+@router.post("/transfers", dependencies=[Depends(current_review)])
 def transfers_create(
     payload: TransferCreateRequest,
     remember: bool = False,
@@ -2438,7 +2449,7 @@ def transfers_create(
     return {"id": pair.id, "status": "paired"}
 
 
-@router.post("/transfers/{pair_id}/confirm")
+@router.post("/transfers/{pair_id}/confirm", dependencies=[Depends(current_review)])
 def transfers_confirm(pair_id: int, remember: bool = False, db: Session = Depends(get_db)):
     pair = db.get(TransferPair, pair_id)
     if not pair:
@@ -2450,7 +2461,7 @@ def transfers_confirm(pair_id: int, remember: bool = False, db: Session = Depend
     return {"id": pair.id, "confirmed": True}
 
 
-@router.delete("/transfers/{pair_id}")
+@router.delete("/transfers/{pair_id}", dependencies=[Depends(current_review)])
 def transfers_delete(pair_id: int, db: Session = Depends(get_db)):
     """Unpair, and remember the rejection.
 

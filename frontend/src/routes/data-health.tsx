@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AppShell } from "@/components/layout/AppShell";
-import { jsonFetch, deleteTransfer, confirmTransfer } from "@/lib/api/client";
+import { jsonFetch } from "@/lib/api/client";
 import { invalidateLedger } from "@/lib/api/cache";
 
 const base = import.meta.env.BASE_URL.replace(/\/+$/, "");
@@ -16,13 +16,8 @@ type Evidence = { id: number; date?: string; account: string; name: string; amou
   currency?: string; spend: number; income: number };
 type Issue = { group: string; title: string; records: Evidence[]; payment?: number;
   retry?: number; match?: number; pair?: number; link?: string; undo?: number; severity: string };
-type Report = { checks: Check[]; issues: Issue[]; decisions: Issue[]; checked_at: string };
+type Report = { revision: number; checks: Check[]; issues: Issue[]; decisions: Issue[]; checked_at: string };
 const action = "rounded-md border bg-background px-3 py-2 text-xs font-medium hover:bg-secondary disabled:opacity-50";
-const send = (path: string, method: string, body: object) =>
-  jsonFetch(path, undefined, { method, headers: {"Content-Type": "application/json"}, body: JSON.stringify(body) });
-const classify = (id: number, payment_kind: string) =>
-  send(`/transactions/${id}/annotation`, "PATCH", { payment_kind });
-
 export default function DataHealthPage() {
   const client = useQueryClient();
   const report = useQuery({queryKey: ["data-health"], queryFn: () => jsonFetch<Report>("/analytics/data-health"),
@@ -33,6 +28,11 @@ export default function DataHealthPage() {
   const update = useMutation({mutationFn: (fn: () => Promise<unknown>) => fn(),
     onSettled: () => invalidateLedger(client)});
   const data = report.data;
+  const send = (path: string, method: string, body: object) =>
+    jsonFetch(path, undefined, { method, headers: {"X-Ledger-Revision": String(data?.revision), "Content-Type": "application/json"}, body: JSON.stringify(body) });
+  const classify = (id: number, payment_kind: string) =>
+    send(`/transactions/${id}/annotation`, "PATCH", { payment_kind });
+  
   const rows = filter === "decisions" ? data?.decisions ?? [] :
     data?.issues.filter(i => !filter || i.group === filter) ?? [];
   const current = Math.min(page, Math.max(0, Math.ceil(rows.length / 25) - 1));
@@ -86,8 +86,8 @@ export default function DataHealthPage() {
               }}>Retry removal</button>}
               {i.link && <a className={action} href={base + i.link}>Inspect details</a>}
               {pair && <>
-                <button className={action} onClick={() => update.mutate(() => confirmTransfer(pair))}>Confirm transfer</button>
-                <button className={action} onClick={() => update.mutate(() => deleteTransfer(pair))}>Reject match</button>
+                <button className={action} onClick={() => update.mutate(() => send(`/transfers/${pair}/confirm`, "POST", {}))}>Confirm transfer</button>
+                <button className={action} onClick={() => update.mutate(() => send(`/transfers/${pair}`, "DELETE", {}))}>Reject match</button>
               </>}
               {id && <>
                 {match && <button className={action} onClick={() => update.mutate(() =>

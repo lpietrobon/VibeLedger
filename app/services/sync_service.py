@@ -49,6 +49,11 @@ def finalize_import(db: Session) -> None:
     classify_refunds(db, commit=False)
     detect_candidates(db, commit=False)
     db.flush()
+    # Unit-test databases created without startup patches have no reporting view.
+    from sqlalchemy import inspect
+    from app.services.data_health import check_membership
+    if "effective_transactions" in inspect(db.connection()).get_view_names() and check_membership(db):
+        raise ValueError("Invalid transfer membership or contribution")
 
 
 class SyncService:
