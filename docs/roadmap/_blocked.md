@@ -1,6 +1,6 @@
 # Blocked / Issues (generated — do not edit by hand)
 
-_Last scan: 2026-10-25 (metadata regeneration)_
+_Last scan: 2026-12-28T23:00:36+00:00_
 
 None.
 
