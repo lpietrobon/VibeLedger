@@ -1,3 +1,4 @@
+import secrets
 from datetime import datetime, date
 from decimal import Decimal
 
@@ -199,7 +200,7 @@ class TransferPair(Base):
         UniqueConstraint("txn_in_id", name="uq_transfer_in"),
     )
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(primary_key=True, default=lambda: secrets.randbits(52) + 1)
     txn_out_id: Mapped[int] = mapped_column(ForeignKey("transactions.id"), index=True)
     txn_in_id: Mapped[int] = mapped_column(ForeignKey("transactions.id"), index=True)
     detected_by: Mapped[str] = mapped_column(String(16), default="auto")

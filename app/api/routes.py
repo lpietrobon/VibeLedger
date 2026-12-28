@@ -718,6 +718,8 @@ def list_categories(
 
 @router.get("/transactions")
 def list_transactions(
+    account_ids: Annotated[list[int] | None, Query()] = None,
+    transaction_id: int | None = None,
     db: Session = Depends(get_db),
     start_date: date | None = Query(default=None),
     end_date: date | None = Query(default=None),
@@ -752,6 +754,9 @@ def list_transactions(
         Transaction.id == TransactionAnnotation.transaction_id,
     )
 
+    base = _apply_account_filter(base, account_ids)
+    if transaction_id is not None:
+        base = base.filter(Transaction.id == transaction_id)
     if start_date:
         base = base.filter(Transaction.date >= start_date)
     if end_date:
@@ -907,6 +912,11 @@ def _apply_annotation_payload(db: Session, tx: Transaction, payload: PatchAnnota
         annotation.notes = payload.notes or None
     if payload.reviewed is not None:
         annotation.reviewed = payload.reviewed
+    if payload.refund_status == "confirmed" and db.query(TransferPair).filter(
+        TransferPair.confirmed.is_(True),
+        or_(TransferPair.txn_in_id == tx.id, TransferPair.txn_out_id == tx.id)
+    ).first():
+        raise HTTPException(409, "Unpair the transfer before recording a refund")
     if payload.refund_status is not None:
         if payload.refund_status == "auto":
             annotation.refund_status = None
@@ -944,7 +954,8 @@ def _apply_annotation_payload(db: Session, tx: Transaction, payload: PatchAnnota
         fingerprint.notes = annotation.notes
         fingerprint.reviewed = annotation.reviewed
         fingerprint.is_transfer_override = annotation.is_transfer_override
-        fingerprint.refund_status = annotation.refund_status
+        if "refund_status" in fields_set:
+            fingerprint.refund_status = annotation.refund_status
         fingerprint.source_transaction_id = tx.id
         fingerprint.applied_transaction_id = tx.id
         fingerprint.applied_at = utcnow()
@@ -1625,7 +1636,7 @@ def analytics_overview(
     )
     likely_refunds = _apply_account_filter(likely_refunds_q, account_ids).scalar() or 0
     transfer_pending = (
-        db.query(func.count(TransferPair.id))
+        _scope_pairs(db.query(func.count(TransferPair.id)), account_ids)
         .filter(TransferPair.confirmed == False)  # noqa: E712
         .scalar()
     ) or 0
@@ -2327,8 +2338,16 @@ def _transfer_side(db: Session, txn_id: int) -> dict:
     }
 
 
+def _scope_pairs(query, ids):
+    if not ids:
+        return query
+    visible = select(Transaction.id).where(Transaction.account_id.in_(ids))
+    return query.filter(or_(TransferPair.txn_out_id.in_(visible), TransferPair.txn_in_id.in_(visible)))
+
+
 @router.get("/transfers")
 def transfers_list(
+    account_ids: Annotated[list[int] | None, Query()] = None,
     db: Session = Depends(get_db),
     limit: int = Query(default=200, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
@@ -2336,17 +2355,17 @@ def transfers_list(
 ):
     """Pairs, newest first. `pending` is a whole-table count, not a page count:
     the client must not derive it by filtering `items`, which is truncated."""
-    base = db.query(TransferPair)
+    base = _scope_pairs(db.query(TransferPair), account_ids)
     if confirmed is not None:
         base = base.filter(TransferPair.confirmed == confirmed)
 
     total = base.with_entities(func.count(TransferPair.id)).scalar() or 0
     pending = (
-        db.query(func.count(TransferPair.id))
+        _scope_pairs(db.query(func.count(TransferPair.id)), account_ids)
         .filter(TransferPair.confirmed == False)  # noqa: E712
         .scalar()
     ) or 0
-    rows = base.order_by(TransferPair.id.desc()).limit(limit).offset(offset).all()
+    rows = base.order_by(TransferPair.created_at.desc(), TransferPair.id.desc()).limit(limit).offset(offset).all()
     items = []
     for p in rows:
         out = _transfer_side(db, p.txn_out_id)

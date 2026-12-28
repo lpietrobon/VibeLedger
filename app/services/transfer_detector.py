@@ -424,6 +424,14 @@ def validate_pair(
     if not _active_linked_accounts(db, out, inn):
         raise ValueError("transfer pair must use active linked accounts")
 
+    ann = db.query(TransactionAnnotation).filter_by(transaction_id=inn.id).first()
+    from app.services.refund_detector import _plaid_refund_code
+    if (ann and ann.refund_status in ("confirmed", "likely")) or (
+        _plaid_refund_code(inn) and not (ann and ann.refund_status == "not_refund")
+    ):
+        raise ValueError("Resolve refund before pairing")
+    if {out.id, inn.id} & active_duplicate_ids(db):
+        raise ValueError("Cannot pair a suppressed duplicate")
     gap = (inn.date - out.date).days
     if gap < 0:
         card_repayment = _is_evidence_qualified_card_repayment(db, out, inn)

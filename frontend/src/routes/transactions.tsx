@@ -22,7 +22,7 @@ import {
 } from "@/lib/api/client";
 import type { DuplicateCorrection, Transaction } from "@/lib/api/types";
 import { formatCurrency, formatDate } from "@/lib/format";
-import { useAccountScopeQuery } from "@/lib/accountScope";
+import { useAccountScope } from "@/lib/accountScope";
 import { downloadTransactionCsv } from "@/lib/transactionCsv";
 import { invalidateLedger } from "@/lib/api/cache";
 
@@ -90,18 +90,19 @@ export default function TransactionsPage() {
   const [timelineOpen, setTimelineOpen] = useState(false);
   const activeFilterCount = splitTokens(query).length + Number(category !== "All")
     + Number(dateRange.preset !== "all") + Number(onlyUnreviewed);
-  const accountScopeQuery = useAccountScopeQuery();
-  const limit = filter || startDate || endDate || category !== "All" || query || accountScopeQuery || onlyUnreviewed ? 500 : 100;
-  const serverQuery = [filter ? FILTER_QUERY[filter] : "", accountScopeQuery, query, onlyUnreviewed ? "is:unreviewed" : ""]
+  const [accountIds] = useAccountScope();
+  const transactionId = Number(new URLSearchParams(location.search).get("transactionId")) || undefined;
+  const limit = filter || startDate || endDate || category !== "All" || query || accountIds || onlyUnreviewed ? 500 : 100;
+  const serverQuery = [filter ? FILTER_QUERY[filter] : "", query, onlyUnreviewed ? "is:unreviewed" : ""]
     .filter(Boolean)
     .join(" ");
 
   const validDateRange = validateRange(dateRange, dateRange.preset === "all");
   const tx = useQuery({
     enabled: validDateRange,
-    queryKey: ["all-tx", serverQuery, category, startDate, endDate, limit, sort, order],
+    queryKey: ["all-tx", accountIds, transactionId, serverQuery, category, startDate, endDate, limit, sort, order],
     queryFn: () => getTransactions({
-      query: serverQuery, category, startDate, endDate, limit,
+      accountIds: transactionId ? null : accountIds, transactionId, query: serverQuery, category, startDate, endDate, limit,
       sort: sort === "amount" ? "amount" : "date",
       order: order === "asc" ? "asc" : "desc",
     }),

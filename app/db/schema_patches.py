@@ -304,11 +304,11 @@ def apply_patches(engine: Engine) -> None:
             SELECT effective.*,
                 CASE WHEN pending = 0 AND is_transfer = 0 AND (amount > 0 OR is_refund = 1)
                     AND NOT EXISTS (SELECT 1 FROM duplicate_corrections dc
-                        WHERE dc.status = 'active' AND dc.duplicate_transaction_id = id)
+                        WHERE dc.status = 'active' AND dc.duplicate_transaction_id = effective.id)
                     THEN amount ELSE 0 END AS expense_amount,
                 CASE WHEN pending = 0 AND is_transfer = 0 AND amount < 0 AND is_refund = 0
                     AND NOT EXISTS (SELECT 1 FROM duplicate_corrections dc
-                        WHERE dc.status = 'active' AND dc.duplicate_transaction_id = id)
+                        WHERE dc.status = 'active' AND dc.duplicate_transaction_id = effective.id)
                     THEN -amount ELSE 0 END AS income_amount
             FROM effective
         """))

@@ -18,7 +18,7 @@ import {
 } from "@/lib/api/client";
 import type { Transaction } from "@/lib/api/types";
 import { formatCurrency } from "@/lib/format";
-import { useAccountScope, useAccountScopeQuery } from "@/lib/accountScope";
+import { useAccountScope } from "@/lib/accountScope";
 import { invalidateLedger } from "@/lib/api/cache";
 import { categoryDrilldownHref } from "@/lib/categoryDrilldown";
 
@@ -37,7 +37,6 @@ function CompactMetric({ label, value, note }: { label: string; value: string; n
 
 export default function SpendingPage() {
   const [accountIds] = useAccountScope();
-  const accountScopeQuery = useAccountScopeQuery();
   const queryClient = useQueryClient();
   const [selectedRange, setSelectedRange] = useState<DateRangeSelection>(() => ({
     ...initialDateSelection("current-month"), comparison: "previous-month",
@@ -88,9 +87,9 @@ export default function SpendingPage() {
     enabled: valid && Boolean(activeDate),
   });
   const tx = useQuery({
-    queryKey: ["tx", accountScopeQuery, query, category, selectedRange.startDate, selectedRange.endDate],
+    queryKey: ["tx", accountIds, query, category, selectedRange.startDate, selectedRange.endDate],
     queryFn: () => getTransactions({
-      query: ["is:spend", accountScopeQuery, query].filter(Boolean).join(" "),
+      accountIds, query: ["is:spend", query].filter(Boolean).join(" "),
       category, startDate: selectedRange.startDate, endDate: selectedRange.endDate, limit: 30,
     }),
     enabled: valid,

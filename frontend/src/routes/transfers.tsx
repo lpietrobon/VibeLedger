@@ -24,7 +24,7 @@ export default function TransfersPage() {
   const transfers = useQuery({ queryKey: ["transfers"], queryFn: getTransfers });
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const items = transfers.data?.items ?? [];
-  const pending = items.filter((item) => !item.confirmed).length;
+  const pending = transfers.data?.pending ?? 0;
   const invalidate = () => invalidateLedger(queryClient);
 
   const detect = useMutation({

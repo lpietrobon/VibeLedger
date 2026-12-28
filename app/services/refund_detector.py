@@ -50,7 +50,7 @@ def classify_refunds(db: Session, lookback_days: int = 540) -> dict:
     }
     paired_ids = {
         tx_id
-        for pair in db.query(TransferPair).all()
+        for pair in db.query(TransferPair).filter_by(confirmed=True).all()
         for tx_id in (pair.txn_out_id, pair.txn_in_id)
     }
 
@@ -79,8 +79,7 @@ def classify_refunds(db: Session, lookback_days: int = 540) -> dict:
         annotation = annotations.get(tx.id)
         if annotation and annotation.refund_status in {"confirmed", "not_refund"}:
             continue
-        if annotation and annotation.is_transfer_override:
-            continue
+        
 
         if _plaid_refund_code(tx):
             if annotation is None:

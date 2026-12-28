@@ -385,6 +385,8 @@ export async function patchAccountNickname(
 // --- Transactions ---
 
 export async function getTransactions(params?: {
+  accountIds?: number[] | null;
+  transactionId?: number;
   startDate?: string;
   endDate?: string;
   category?: string;
@@ -395,6 +397,7 @@ export async function getTransactions(params?: {
   order?: "asc" | "desc";
 }): Promise<TransactionsResponse> {
   return jsonFetch<TransactionsResponse>("/transactions", {
+    account_ids: params?.accountIds ?? undefined, transaction_id: params?.transactionId,
     start_date: params?.startDate,
     end_date: params?.endDate,
     category: params?.category && params.category !== "All" ? params.category : undefined,

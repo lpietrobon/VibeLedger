@@ -1,0 +1,192 @@
+"""Synthetic USD accounting regression fixtures."""
+from contextlib import contextmanager
+from datetime import date
+from decimal import Decimal
+import json
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
+
+from app.api import routes
+from app.db.base import Base
+from app.db.schema_patches import apply_patches
+from app.models.models import Account, Item, Transaction, TransferPair
+from app.services import transfer_detector as transfers
+from app.services.duplicate_corrections import create_correction
+from app.services.refund_detector import classify_refunds
+
+CARD = "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT"
+
+
+class Book:
+    def __init__(self, db, client):
+        self.db, self.client = db, client
+        self.item = Item(plaid_item_id="fixture", access_token_encrypted="unused",
+                         status="active", institution_name="Test Bank")
+        db.add(self.item)
+        db.flush()
+        self.accounts = {}
+        for name, kind, subtype in [("bank", "depository", "checking"),
+                                    ("other", "depository", "savings"),
+                                    ("card", "credit", "credit card")]:
+            self.accounts[name] = Account(plaid_account_id=name, item_id=self.item.id,
+                                          name=name, type=kind, subtype=subtype, currency="USD")
+        db.add_all(self.accounts.values())
+        db.commit()
+
+    def add(self, key, account, amount, day, detail=None, code=None, name=None):
+        raw = {"iso_currency_code": "USD"}
+        if detail:
+            raw["personal_finance_category"] = {"detailed": detail}
+        if code:
+            raw["transaction_code"] = code
+        t = Transaction(plaid_transaction_id=key, account_id=self.accounts[account].id,
+                        item_id=self.item.id, date=date.fromisoformat("2026-" + day),
+                        amount=Decimal(str(amount)), name=name or key, pending=False,
+                        raw_json=json.dumps(raw))
+        self.db.add(t)
+        self.db.flush()
+        return t
+
+    def refresh(self):
+        # Same sequence as the post-import part of sync_item at c06270f.
+        self.db.commit()
+        transfers.revalidate_auto_confirmed_pairs(self.db)
+        transfers.clear_auto_pairs(self.db)
+        transfers.detect_candidates(self.db)
+        classify_refunds(self.db)
+
+    def get(self, path, **params):
+        r = self.client.get(path, params=params)
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    def totals(self, start="11-01", end="12-31", account=None):
+        params = dict(start_date="2026-" + start, end_date="2026-" + end)
+        if account:
+            params["account_ids"] = self.accounts[account].id
+        rows = self.get("/analytics/cashflow-trend", **params)
+        return tuple(sum(Decimal(str(r[k])) for r in rows)
+                     for k in ("expenses", "income"))
+
+    def purchases(self):
+        self.add("A", "card", 10, "11-02")
+        self.add("B", "card", 20, "11-05")
+
+
+@contextmanager
+def book():
+    engine = create_engine("sqlite://", poolclass=StaticPool,
+                           connect_args={"check_same_thread": False})
+    try:
+        Base.metadata.create_all(engine)
+        apply_patches(engine)
+        with Session(engine, autoflush=False) as db:
+            app = FastAPI()
+            app.include_router(routes.router)
+            app.dependency_overrides[routes.get_db] = lambda: db
+            with TestClient(app) as client:
+                yield Book(db, client)
+    finally:
+        engine.dispose()
+
+
+def test_confirmed_payment_does_not_cross_month_or_filter_boundaries():
+    with book() as b:
+        b.purchases()
+        b.add("Autopay", "bank", 30, "11-30", CARD)
+        b.add("Payment received", "card", -30, "12-01", CARD)
+        b.refresh()
+        assert b.totals() == (30, 0)
+        assert b.totals(account="bank") == (0, 0)
+        assert b.totals(account="card") == (30, 0)
+        assert b.totals("11-30", "11-30") == (0, 0)
+        assert b.totals("12-01", "12-01") == (0, 0)
+
+
+def test_human_confirmation_preserves_purchases():
+    with book() as b:
+        b.purchases()
+        a = b.add("Autopay", "bank", 30, "11-22")
+        c = b.add("Payment received", "card", -30, "11-22")
+        b.db.commit()
+        transfers.manual_pair(b.db, a.id, c.id)
+        b.refresh()
+        assert b.totals() == (30, 0)
+
+
+def test_equal_merchant_amount_date_can_be_two_purchases():
+    with book() as b:
+        for key in ("one", "two"):
+            b.add(key, "card", "10.05", "11-04", name="Transit")
+        b.refresh()
+        assert b.totals() == (Decimal("20.10"), 0)
+
+
+def test_unconfirmed_suggestion_must_not_suppress_a_refund():
+    with book() as b:
+        b.add("purchase", "card", 100, "11-01", name="Shop")
+        b.add("Tutor", "bank", 100, "11-04")
+        b.add("return", "card", -100, "11-04", code="refund", name="Shop")
+        # Use sync order first. A previous refund pass may already have
+        # persisted the provider code as confirmed, masking this defect.
+        b.refresh()
+        suggested = b.totals()
+        transfers.clear_auto_pairs(b.db)
+        classify_refunds(b.db)
+        assert suggested == b.totals() == (100, 0)
+
+
+def test_duplicate_correction_matches_sql_view_and_api():
+    with book() as b:
+        a = b.add("original", "card", 10, "11-04")
+        c = b.add("duplicate", "card", 10, "11-04")
+        create_correction(b.db, a.id, c.id)
+        b.db.commit()
+        rows = b.db.execute(text(
+            "SELECT plaid_transaction_id, expense_amount FROM effective_transactions"
+        )).all()
+        assert b.totals() == (10, 0)
+        assert dict(rows) == {"original": 10, "duplicate": 0}
+
+
+def test_replaying_same_fractional_amount_preserves_manual_pair():
+    from app.services.sync_service import SyncService
+
+    with book() as b:
+        service = SyncService(client=object())  # _apply_changes performs no network I/O.
+        rows = [dict(transaction_id=k, date="2026-11-05", account_id=acct,
+                     amount=amt, name=k) for k, acct, amt in
+                [("Autopay", "bank", 12.34), ("Payment received", "card", -12.34)]]
+        service._apply_changes(b.db, b.item.id, {"added": rows})
+        b.db.commit()
+        tx = b.db.query(Transaction).order_by(Transaction.id).all()
+        transfers.manual_pair(b.db, tx[0].id, tx[1].id)
+        b.refresh()
+        assert b.totals() == (0, 0)
+        # Read amounts afresh from SQLite, as on a subsequent sync.
+        b.db.expire_all()
+        changes = service._apply_changes(b.db, b.item.id, {"added": rows})
+        b.refresh()
+        confirmed = b.db.query(TransferPair).filter_by(confirmed=True).count()
+        assert (changes, confirmed, b.totals()) == ((0, 0, 0), 1, (0, 0))
+
+
+def test_scope_and_stale_pair():
+    with book() as b:
+        b.accounts["bank"].nickname = "Checking"
+        b.accounts["other"].nickname = "Checking Plus"
+        b.add("a", "bank", 30, "11-02")
+        b.add("b", "card", -30, "11-02")
+        b.add("c", "other", 20, "11-01")
+        b.refresh()
+        assert b.get("/transactions", account_ids=b.accounts["bank"].id)["total"] == 1
+        assert b.get("/analytics/overview", account_ids=b.accounts["other"].id)["needs_attention"]["transfer_pairs_pending"] == 0
+        old = b.get("/transfers")["items"][0]["id"]
+        b.add("d", "card", -20, "11-01")
+        b.refresh()
+        assert b.client.post(f"/transfers/{old}/confirm").status_code in (404, 409)
+        assert not b.db.query(TransferPair).filter_by(confirmed=True).count()

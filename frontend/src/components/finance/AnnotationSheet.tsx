@@ -97,7 +97,8 @@ export function AnnotationSheet({
         merchant_name_override: merchant || null,
         notes: notes || null,
         reviewed,
-        refund_status: refund,
+        ...(refund !== (tx.refund_status === "confirmed" || tx.refund_status === "not_refund"
+          ? tx.refund_status : "auto") ? { refund_status: refund } : {}),
       });
       onClose();
     } catch (error) {
