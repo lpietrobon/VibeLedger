@@ -113,3 +113,31 @@ Source `289e2d2` was independently checked. The shared-venv focused backend suit
 ### Explicit M3 verdict
 
 **M3 verdict: NOT READY / FAIL.** The prior date-query-key release blocker is fixed and backend evidence remains green, but rendered responsive interaction evidence cannot be obtained in this environment. INV-09 remains **in-progress**; do not mark it done without browser evidence or an approved equivalent environment.
+
+## 2026-12-03 implementation follow-up (not independent signoff)
+
+Source: `feat/investment-visibility` at `25dcf51` plus the local visibility follow-up. The prior route map had no explicit way to reach the existing Overview review queue after repointing `/overview`. More → Needs attention now opens that same queue at `/review#needs-attention`, retaining the original counts and server-side drilldowns. Accounts remains in primary navigation. Investments now uses the shared date selector with 1Y, Year, Custom, and Since tracked; a 3Y preset is not offered without evidence of coverage.
+
+Homepi Chromium at 360 px and 1280 px rendered holdings without page overflow, sent bounded and unbounded summary requests through the date presets, and reached Needs attention through More with Accounts still visible. The production build and typecheck passed. The focused backend suite for count/drilldown parity, investment visibility and spending isolation passed all 19 tests. No live provider calls or production changes. The preview is served on Homepi loopback port 5174 for the owner's existing SSH forward.
+
+These checks were performed by the implementer. Independent INV-09 signoff remains open, so INV-10 and INV-13 remain blocked.
+
+## 2026-12-28 preview data checkpoint
+
+The Homepi SSH preview on port 5174 uses an isolated SQLite snapshot whose latest holdings and valuation observations are both dated 2026-11-28. Its backend runs with mock Plaid and investment sync disabled. The global Refresh action posts to the transaction sync endpoint, not the dedicated Investments collector. A successful Refresh therefore does not advance the Investments as-of date. This is a preview limitation, not independent verification of live provider freshness. No live refresh or production change was made.
+
+## 2026-12-28 independent re-verification
+
+The independent verifier tested a clean archive of local source commit `57b1735` using synthetic data on an isolated FastAPI/SQLite instance and Chromium. The production frontend build succeeded and 58 focused backend checks passed.
+
+**Release blocker:** In the real REST response and the 360 px and 1280 px Investments page, a custom January 10–20 range showed a $1,600 latest (December) total and a $1,500 December holding alongside “As of 20 Jan” and a final January history value of $1,300. The page does not qualify the current figures separately from the historical range, so the visible as-of date misrepresents the balance. Fix the valuation/date contract and add a fixture with different in-range and latest values before re-verification.
+
+**Second release blocker:** More → Needs attention renders the Likely refunds count, but clicking it requests `/transactions` with `limit=2000`; the real API returns HTTP 422. The backend parity test uses `limit=500` and does not cover the browser request. Use supported pagination without truncating the matching transaction set, and check parity through the browser.
+
+**M3 verdict: NOT READY / FAIL.** INV-09 remains in progress; INV-10 and INV-13 remain blocked. No production release or live-provider freshness validation was attempted.
+
+## 2026-12-28 implementation follow-up
+
+Local source `6567dbf`: the summary chooses the latest observation per account inside the exact requested bounds and does not fall back to out-of-range data. Holdings are only shown when retained from that same observation; date windows without observations show unavailable rather than zero. Transaction drilldowns keep server-side filters and request up to 500 records at a time, with a Load more action.
+
+Chromium with the independent verifier's synthetic fixtures reproduced the original January selection at 360 and 1280 px: both now show the January $1,300 balance and no December holdings. All three formerly failing transaction drilldowns returned HTTP 200 with matching fixture counts (1 refund, 1 uncategorized, 4 unreviewed); transfer review also returned 200. The production build, typecheck, 77 backend checks and 66 focused frontend checks passed. Port 5174 was updated; its November 28 data and disabled live sync are unchanged. This is implementer verification, not a replacement M3 verdict.
