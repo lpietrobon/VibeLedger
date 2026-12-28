@@ -537,8 +537,8 @@ export async function applyCategoryRules(): Promise<{ updated_count: number; wou
 
 // --- Transfers ---
 
-export async function getTransfers(offset = 0, accountIds?: number[] | null): Promise<TransfersResponse> {
-  return jsonFetch<TransfersResponse>("/transfers", { limit: 100, offset, account_ids: accountIds ?? undefined });
+export async function getTransfers(offset = 0, accountIds?: number[] | null, confirmed?: boolean): Promise<TransfersResponse> {
+  return jsonFetch<TransfersResponse>("/transfers", { limit: 100, offset, account_ids: accountIds ?? undefined, confirmed });
 }
 
 export async function detectTransfers(): Promise<{ created: number; pair_ids: number[] }> {

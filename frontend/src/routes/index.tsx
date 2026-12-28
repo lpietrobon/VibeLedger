@@ -185,7 +185,7 @@ export default function OverviewPage() {
               <AttentionRow
                 label="Transfer pairs pending"
                 count={s.needsAttention.transferPairsPending}
-                href="/transfers"
+                href="/transfers?status=pending"
               />
             </ul>
           ) : (
