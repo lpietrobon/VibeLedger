@@ -466,7 +466,7 @@ def _sole_closest(candidates: list[tuple[int, Transaction]]) -> Transaction | No
     return closest[0] if len(closest) == 1 else None
 
 
-def detect_candidates(db: Session, window_days: int = 3) -> list[TransferPair]:
+def detect_candidates(db: Session, window_days: int = 3, *, commit=True) -> list[TransferPair]:
     """Pair outflows with their counterparty inflow. Returns new TransferPairs.
 
     Idempotent: already-paired transactions are skipped.
@@ -538,10 +538,9 @@ def detect_candidates(db: Session, window_days: int = 3) -> list[TransferPair]:
         db.add(pair)
         created.append(pair)
 
-    if created:
+    db.flush()
+    if commit and created:
         db.commit()
-        for p in created:
-            db.refresh(p)
     return created
 
 
@@ -568,7 +567,7 @@ def revalidate_auto_confirmed_pairs(db: Session) -> int:
     return invalidated
 
 
-def clear_auto_pairs(db: Session) -> int:
+def clear_auto_pairs(db: Session, *, commit=True) -> int:
     """Delete unconfirmed auto-detected pairs. Confirmed and manual pairs stay.
 
     Lets a re-detect discard stale guesses (e.g. after the matching rules change
@@ -579,7 +578,9 @@ def clear_auto_pairs(db: Session) -> int:
         .filter(TransferPair.detected_by == "auto", TransferPair.confirmed == False)  # noqa: E712
         .delete(synchronize_session=False)
     )
-    db.commit()
+    db.flush()
+    if commit:
+        db.commit()
     return int(deleted or 0)
 
 

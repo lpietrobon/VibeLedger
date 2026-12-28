@@ -29,7 +29,7 @@ from app.services.duplicate_corrections import (
     transaction_currency,
 )
 from app.services.security import decrypt_token
-from app.services.transfer_detector import clear_auto_pairs, detect_candidates, revalidate_auto_confirmed_pairs
+from app.services.transfer_detector import clear_auto_pairs, detect_candidates
 from app.services.txn_fingerprint import compute_txn_hash
 
 logger = logging.getLogger(__name__)
@@ -37,6 +37,18 @@ logger = logging.getLogger(__name__)
 
 class SyncInProgressError(Exception):
     pass
+
+
+def finalize_import(db: Session) -> None:
+    """Run inside the source batch savepoint. Never commit a partial projection."""
+    db.flush()
+    # Re-evaluate all machine decisions, including ties arriving on another item.
+    # A confirmed suggestion retains detected_by=auto and is a human decision.
+    db.query(TransferPair).filter_by(detected_by="auto_confirmed").delete()
+    clear_auto_pairs(db, commit=False)
+    classify_refunds(db, commit=False)
+    detect_candidates(db, commit=False)
+    db.flush()
 
 
 class SyncService:
@@ -98,6 +110,7 @@ class SyncService:
                 self._refresh_accounts_and_snapshots(db, item_id, access_token)
                 data = self.client.sync_transactions(access_token, state.cursor)
                 added_count, modified_count, removed_count = self._apply_changes(db, item_id, data)
+                finalize_import(db)
         except Exception as exc:
             now = utcnow()
             run.status = "error"
@@ -128,19 +141,6 @@ class SyncService:
 
         db.commit()
 
-        # Candidates are provisional evidence. Rebuild them on every successful
-        # refresh, not only when this provider reports a row mutation: an older
-        # candidate may now qualify for automatic confirmation after detector
-        # logic changes or another linked account has been brought into scope.
-        # Confirmed manual decisions and rejection memory remain untouched.
-        revalidate_auto_confirmed_pairs(db)
-        clear_auto_pairs(db)
-        new_pairs = detect_candidates(db)
-        if new_pairs:
-            db.commit()
-            logger.info("Transfer detection after sync: %d new pair(s) found", len(new_pairs))
-        classify_refunds(db)
-
         return {
             "status": "success",
             "added": added_count,
@@ -166,6 +166,7 @@ class SyncService:
                 # both provider identities resolve uniquely and still satisfy
                 # the immutable duplicate contract.
                 reapply_relinked(db)
+                finalize_import(db)
         except Exception as exc:
             now = utcnow()
             run.status = "error"
@@ -189,14 +190,6 @@ class SyncService:
         run.finished_at = now
 
         db.commit()
-
-        revalidate_auto_confirmed_pairs(db)
-        clear_auto_pairs(db)
-        new_pairs = detect_candidates(db)
-        if new_pairs:
-            db.commit()
-            logger.info("Transfer detection after historical sync: %d new pair(s) found", len(new_pairs))
-        classify_refunds(db)
 
         return {
             "status": "success",

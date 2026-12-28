@@ -2305,8 +2305,9 @@ def transfers_detect(
         description="Rebuild unconfirmed automatic candidates first (keeps confirmed/manual)",
     ),
 ):
-    cleared = transfer_detector.clear_auto_pairs(db) if reset_auto else 0
-    created = transfer_detector.detect_candidates(db, window_days=window_days)
+    cleared = transfer_detector.clear_auto_pairs(db, commit=False) if reset_auto else 0
+    created = transfer_detector.detect_candidates(db, window_days=window_days, commit=False)
+    db.commit()
     return {"cleared": cleared, "created": len(created), "pair_ids": [p.id for p in created]}
 
 

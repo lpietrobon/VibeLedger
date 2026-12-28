@@ -42,7 +42,7 @@ def _plaid_refund_code(tx: Transaction) -> bool:
         return False
 
 
-def classify_refunds(db: Session, lookback_days: int = 540) -> dict:
+def classify_refunds(db: Session, lookback_days: int = 540, *, commit=True) -> dict:
     """Recompute automatic refund classifications without overriding decisions."""
     annotations = {
         a.transaction_id: a
@@ -119,5 +119,7 @@ def classify_refunds(db: Session, lookback_days: int = 540) -> dict:
         annotation.refund_reason = "Exact account, amount, and transaction-name match"
         likely_count += 1
 
-    db.commit()
+    db.flush()
+    if commit:
+        db.commit()
     return {"likely": likely_count, "confirmed": confirmed_count}
