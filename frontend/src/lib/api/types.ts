@@ -1,6 +1,9 @@
 export type Money = number;
 
 export type ReportingScope = {
+  unresolvedCount?: number;
+  unresolvedOutgoing?: number;
+  unresolvedIncoming?: number;
   currency: string | null;
   currencyStatus: "empty" | "unknown" | "mixed" | "single";
   currencies: string[];
@@ -107,6 +110,8 @@ export type Transaction = {
   is_transfer?: boolean;
   /** Candidate pair; it remains included until the user confirms it. */
   is_transfer_candidate?: boolean;
+  payment_kind?: "external" | "own" | null;
+  unresolved?: boolean;
   transfer_pair_id?: number | null;
   refund_status?: "confirmed" | "likely" | "not_refund" | null;
   refund_match_transaction_id?: number | null;

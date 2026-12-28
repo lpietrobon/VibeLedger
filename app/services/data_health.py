@@ -26,7 +26,7 @@ def check_membership(db):
             OR o.is_refund OR i.is_refund OR o.payment_kind IS NOT NULL OR i.payment_kind IS NOT NULL
             OR o.expense_amount != 0 OR i.income_amount != 0
             OR EXISTS (SELECT 1 FROM duplicate_corrections d WHERE d.status='active'
-                AND (d.duplicate_transaction_id IN (o.id,i.id) OR d.canonical_transaction_id IN (o.id,i.id))))
+                AND d.duplicate_transaction_id IN (o.id,i.id)))
     """)).scalars()
     return set(rows)
 
@@ -99,6 +99,11 @@ def health(db):
         FROM effective_transactions WHERE pending=0 ORDER BY date, id
     """)).mappings():
         k = row["id"]
+        amount = Decimal(str(row["amount"]))
+        if row["payment_signal"] or row["payment_kind"] or k in paired or row["refund_status"] == "likely":
+            evidence[k] = dict(date=row["date"], account=row["account_nickname"] or row["account_name"],
+                               name=row["name"], amount=amount, currency=row["currency"],
+                               spend=row["expense_amount"], income=row["income_amount"])
         if k in suppressed:
             if row["expense_amount"] or row["income_amount"]:
                 add("Posted contributions", "Suppressed duplicate contributes to totals", [k], "error")
@@ -108,7 +113,6 @@ def health(db):
             add("Reporting currency", "Unsupported or unknown currency", [k])
         if row["is_transfer"]:
             continue
-        amount = Decimal(str(row["amount"]))
         if row["payment_signal"] or row["payment_kind"] == "own":
             if row["expense_amount"] or row["income_amount"]:
                 add("Posted contributions", "Held payment contributes to totals", [k], "error")
@@ -120,10 +124,6 @@ def health(db):
             held[amount].append(k)
         if row["payment_kind"]:
             decisions.append(dict(title="Payment classified as " + row["payment_kind"], ids=[k], undo=k))
-        if row["payment_signal"] or row["payment_kind"] or k in paired or row["refund_status"] == "likely":
-            evidence[k] = dict(date=row["date"], account=row["account_nickname"] or row["account_name"],
-                               name=row["name"], amount=amount, currency=row["currency"],
-                               spend=row["expense_amount"], income=row["income_amount"])
     rejected = _rejected_pairs(db)
     for amount, ids in held.items():
         for k in ids:

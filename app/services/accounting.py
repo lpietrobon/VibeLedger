@@ -171,7 +171,7 @@ def card_signal(t=Transaction):
 
 def unresolved(t=Transaction, a=TransactionAnnotation):
     return (a.payment_kind.is_(None) & card_signal(t)
-            & ~func.coalesce(a.refund_status.in_(["confirmed", "likely"]), False))
+            & ~func.coalesce((t.amount < 0) & a.refund_status.in_(["confirmed", "likely"]), False))
 
 
 def held_payment():

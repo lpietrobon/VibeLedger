@@ -319,8 +319,15 @@ class SyncService:
                 old_account = db.get(Account, existing.account_id)
                 old_currency = transaction_currency(existing, old_account) if old_account else None
                 new_currency = payload_currency(values["raw_json"], account)
+                from app.services.transfer_detector import _provider_detail
+                from app.services.refund_detector import _plaid_refund_code
+                incoming = Transaction(raw_json=values["raw_json"])
+                if _provider_detail(existing) != _provider_detail(incoming) or existing.name != values["name"]:
+                    db.query(TransactionAnnotation).filter_by(transaction_id=existing.id).update(
+                        {TransactionAnnotation.payment_kind: None})
                 if (
-                    existing.amount != values["amount"]
+                    _plaid_refund_code(existing) != _plaid_refund_code(incoming)
+                    or existing.amount != values["amount"]
                     or existing.date != tx_date
                     or existing.account_id != account.id
                     or existing.pending != values["pending"]
@@ -357,6 +364,8 @@ class SyncService:
     def _clear_reconciliation(self, db: Session, txn_id: int) -> None:
         """Source changes invalidate derived matches without discarding user notes."""
         mark_invalidated(db, txn_id, "provider changed source transaction")
+        db.query(TransactionAnnotation).filter_by(transaction_id=txn_id).update(
+            {TransactionAnnotation.payment_kind: None})
         db.query(TransferPair).filter(
             or_(TransferPair.txn_out_id == txn_id, TransferPair.txn_in_id == txn_id)
         ).delete(synchronize_session=False)
@@ -383,6 +392,8 @@ class SyncService:
         ]
         if not txn_ids:
             return
+        db.query(TransactionAnnotation).filter(TransactionAnnotation.transaction_id.in_(txn_ids)).update(
+            {TransactionAnnotation.payment_kind: None})
         for txn_id in txn_ids:
             mark_invalidated(db, txn_id, "provider changed source currency")
         db.query(TransferPair).filter(
@@ -421,7 +432,6 @@ class SyncService:
             TransactionAnnotation.refund_match_transaction_id == txn_id
         ).update(
             {
-                TransactionAnnotation.payment_kind: None,
                 TransactionAnnotation.refund_status: None,
                 TransactionAnnotation.refund_match_transaction_id: None,
                 TransactionAnnotation.refund_reason: None,

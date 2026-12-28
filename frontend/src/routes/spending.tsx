@@ -1,3 +1,4 @@
+import { PaymentNotice } from "@/components/finance/PaymentNotice";
 import { lazy, Suspense, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AppShell } from "@/components/layout/AppShell";
@@ -106,6 +107,7 @@ export default function SpendingPage() {
 
   return (
     <AppShell>
+      {s && <PaymentNotice scope={s.reporting} />}
       <div className="mb-2 flex items-start justify-between gap-3">
         <h1 className="text-xl font-semibold tracking-tight">Spending</h1>
         <p className="max-w-40 text-right text-[11px] leading-tight text-muted-foreground">

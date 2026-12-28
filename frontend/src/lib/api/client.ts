@@ -97,6 +97,9 @@ type OverviewResponse = {
 };
 
 type ReportingScopeResponse = {
+  unresolved_count?: number;
+  unresolved_outgoing?: number;
+  unresolved_incoming?: number;
   currency: string | null;
   currency_status: "empty" | "unknown" | "mixed" | "single";
   currencies: string[];
@@ -135,6 +138,9 @@ function mapReportingScope(r?: Partial<ReportingScopeResponse>): ReportingScope 
     qualification: r?.qualification ?? REPORTING_UNAVAILABLE,
     startDate: r?.start_date ?? null,
     endDate: r?.end_date ?? null,
+    unresolvedCount: r?.unresolved_count,
+    unresolvedOutgoing: r?.unresolved_outgoing,
+    unresolvedIncoming: r?.unresolved_incoming,
     recordedRowCount: typeof r?.recorded_row_count === "number" ? r.recorded_row_count : 0,
     firstRecordedDate: r?.first_recorded_date ?? null,
     lastRecordedDate: r?.last_recorded_date ?? null,

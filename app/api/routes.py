@@ -68,7 +68,6 @@ from app.services.accounting import (
 )
 from app.services.duplicate_corrections import (
     create_correction,
-    invalidate_missing_endpoints,
     mark_invalidated,
     response as duplicate_response,
 )
@@ -376,7 +375,7 @@ def remove_item(item_id: int, db: Session = Depends(get_db)):
         access_token = decrypt_token(item.access_token_encrypted)
         PlaidClient().remove_item(access_token)
     except Exception:
-        logger.exception("Plaid item_remove failed for item %d; continuing with local cleanup", item_id)
+        raise HTTPException(502, "Could not verify unlink. Local history retained.") from None
 
     account_ids = [a.id for a in db.query(Account.id).filter(Account.item_id == item_id)]
     txn_ids = [t.id for t in db.query(Transaction.id).filter(Transaction.item_id == item_id)]
@@ -444,8 +443,6 @@ def remove_item(item_id: int, db: Session = Depends(get_db)):
 
 @router.get("/duplicate-corrections")
 def list_duplicate_corrections(db: Session = Depends(get_db)):
-    invalidate_missing_endpoints(db)
-    db.commit()
     corrections = db.query(DuplicateCorrection).order_by(DuplicateCorrection.id).all()
     return {"items": [duplicate_response(correction) for correction in corrections]}
 
@@ -571,12 +568,15 @@ def _apply_search_query(query, parsed):
     if parsed.date_to:
         query = query.filter(Transaction.date <= parsed.date_to)
 
+    if "card-payment-review" in parsed.flags:
+        from app.services.accounting import unresolved
+        query = posted_activity(query).filter(unresolved())
     if "needs-review" in parsed.flags:
         from app.services.accounting import unresolved
         query = posted_activity(query).filter(or_(
             unresolved(), TransactionAnnotation.refund_status == "likely",
-            Transaction.id.in_(db.query(TransferPair.txn_out_id).filter_by(confirmed=False)),
-            Transaction.id.in_(db.query(TransferPair.txn_in_id).filter_by(confirmed=False))))
+            Transaction.id.in_(select(TransferPair.txn_out_id).where(TransferPair.confirmed.is_(False))),
+            Transaction.id.in_(select(TransferPair.txn_in_id).where(TransferPair.confirmed.is_(False)))))
     if "unreviewed" in parsed.flags:
         query = query.filter(
             or_(
@@ -819,11 +819,16 @@ def list_transactions(
             duplicate_by_txn[canonical_id] = "canonical"
             duplicate_by_txn[duplicate_id] = "duplicate"
 
+    from app.services.accounting import unresolved
+    held_ids = {k for k, in posted_activity(db.query(Transaction.id).outerjoin(
+        TransactionAnnotation, TransactionAnnotation.transaction_id == Transaction.id
+    )).filter(Transaction.id.in_(page_ids), unresolved())}
     return {
         "total": total,
         "items": [
             {
                 "id": t.id,
+                "unresolved": t.id in held_ids,
                 "plaid_transaction_id": t.plaid_transaction_id,
                 "date": str(t.date),
                 "amount": round(float(t.amount), 2),
@@ -934,6 +939,8 @@ def _apply_annotation_payload(db: Session, tx: Transaction, payload: PatchAnnota
             if pair:
                 db.delete(pair)
         annotation.payment_kind = None if payload.payment_kind == "auto" else payload.payment_kind
+    if payload.refund_status == "confirmed" and tx.amount >= 0:
+        raise HTTPException(409, "Only incoming transactions can be refunds")
     if annotation.payment_kind and payload.refund_status == "confirmed":
         raise HTTPException(409, "Reset payment treatment before confirming a refund")
     if payload.refund_status == "confirmed" and db.query(TransferPair).filter(

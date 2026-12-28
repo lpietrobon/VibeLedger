@@ -43,6 +43,7 @@ SEARCH_FIELDS: tuple[SearchField, ...] = (
 
 IS_VALUES: tuple[tuple[str, str], ...] = (
     ("unreviewed", "Not yet reviewed"),
+    ("card-payment-review", "Unresolved card payments"),
     ("needs-review", "Unresolved payments, possible transfers and likely refunds"),
     ("reviewed", "Already reviewed"),
     ("uncategorized", "No category assigned"),

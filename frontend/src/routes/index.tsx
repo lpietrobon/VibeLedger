@@ -1,3 +1,4 @@
+import { PaymentNotice } from "@/components/finance/PaymentNotice";
 import { lazy, Suspense, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, ChevronRight } from "lucide-react";
@@ -19,7 +20,7 @@ import {
 } from "@/lib/api/client";
 import { CATEGORY_COLORS } from "@/lib/api/theme";
 import { formatCurrency } from "@/lib/format";
-import { useAccountScope, useAccountScopeQuery } from "@/lib/accountScope";
+import { useAccountScope } from "@/lib/accountScope";
 import { categoryDrilldownHref } from "@/lib/categoryDrilldown";
 
 const CashflowChart = lazy(() => import("@/components/finance/charts/CashflowChart"));
@@ -33,7 +34,7 @@ function appHref(path: string) {
 
 export default function OverviewPage() {
   const [accountIds] = useAccountScope();
-  const accountScopeQuery = useAccountScopeQuery();
+
   const [dateRange, setDateRange] = useState<DateRangeSelection>(() => ({
     ...initialDateSelection("current-month"), comparison: "previous-month",
   }));
@@ -45,8 +46,8 @@ export default function OverviewPage() {
   const cashflow = useQuery({ queryKey: ["cashflow", cashflowResolution, ...key], queryFn: () => getCashflowTrend({ ...dates, granularity: cashflowResolution }), enabled: valid });
   const comparison = useQuery({ queryKey: ["comparison", ...key], queryFn: () => getCategoryComparison("monthly", dates), enabled: valid });
   const recent = useQuery({
-    queryKey: ["recent-tx", accountScopeQuery, ...key],
-    queryFn: () => getTransactions({ query: accountScopeQuery, limit: 8, startDate: dateRange.startDate, endDate: dateRange.endDate }),
+    queryKey: ["recent-tx", ...key],
+    queryFn: () => getTransactions({ accountIds, limit: 8, startDate: dateRange.startDate, endDate: dateRange.endDate }),
     enabled: valid,
   });
 
@@ -56,6 +57,7 @@ export default function OverviewPage() {
 
   return (
     <AppShell>
+      {s && <PaymentNotice scope={s.reporting} />}
       <DateRangeSelector value={dateRange} onChange={setDateRange} />
       {/* Mobile sticky summary */}
       {s ? (

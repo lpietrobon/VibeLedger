@@ -266,3 +266,55 @@ def test_household_checks_review_and_reversal():
         assert b.client.delete(f"/transfers/{pair['id']}").is_success
         assert sum(bool(i.get("payment")) for i in b.get(path)["issues"]) == 2
         assert not any(i.get("match") for i in b.get(path)["issues"])
+
+
+def test_source_restatement_reopens_payment():
+    from app.services.sync_service import SyncService
+    with book() as b:
+        t = b.add("Autopay", "bank", 30, "11-22", CARD)
+        b.refresh()
+        assert b.client.patch(f"/transactions/{t.id}/annotation", json={"payment_kind": "own"}).is_success
+        SyncService(client=object())._apply_changes(b.db, b.item.id, {"modified": [
+            dict(transaction_id="Autopay", account_id="bank", amount=99.99,
+                 name="Groceries", date="2026-11-22")]})
+        b.refresh()
+        assert b.totals() == (Decimal("99.99"), 0)
+
+
+def test_canonical_payment_can_pair_after_suppressing_duplicate():
+    with book() as b:
+        a = b.add("Autopay", "bank", 30, "11-02", CARD)
+        c = b.add("duplicate", "bank", 30, "11-02", CARD)
+        create_correction(b.db, a.id, c.id)
+        b.add("Received", "card", -30, "11-02", CARD)
+        b.refresh()
+        assert b.db.query(TransferPair).one().confirmed
+        data = b.get("/analytics/data-health")
+        assert not any(i["severity"] == "error" for i in data["issues"])
+
+
+def test_failed_unlink_retains_local_ledger(monkeypatch):
+    with book() as b:
+        b.purchases()
+        b.refresh()
+        monkeypatch.setattr(routes, "decrypt_token", lambda token: "mock")
+        def fail(*args):
+            raise RuntimeError("Unavailable")
+        monkeypatch.setattr(routes.PlaidClient, "remove_item", fail)
+        assert b.client.post(f"/items/{b.item.id}/remove").status_code == 502
+        assert b.totals() == (30, 0)
+
+
+def test_refund_direction_and_retracted_code():
+    from app.services.sync_service import SyncService
+    with book() as b:
+        t = b.add("Autopay", "bank", 30, "11-02", CARD)
+        b.add("refund", "bank", -100, "11-02", code="refund")
+        b.refresh()
+        assert b.client.patch(f"/transactions/{t.id}/annotation",
+                              json={"refund_status": "confirmed"}).status_code == 409
+        SyncService(client=object())._apply_changes(b.db, b.item.id, {"modified": [
+            dict(transaction_id="refund", account_id="bank", amount=-100,
+                 name="Payroll", date="2026-11-02")]})
+        b.refresh()
+        assert b.totals() == (0, 100)

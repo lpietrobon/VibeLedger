@@ -55,7 +55,7 @@ def classify_refunds(db: Session, lookback_days: int = 540, *, commit=True) -> d
     }
 
     for annotation in annotations.values():
-        if annotation.refund_status == "likely":
+        if annotation.refund_status == "likely" or annotation.refund_reason == "Plaid transaction_code=refund":
             annotation.refund_status = None
             annotation.refund_match_transaction_id = None
             annotation.refund_reason = None
@@ -68,7 +68,10 @@ def classify_refunds(db: Session, lookback_days: int = 540, *, commit=True) -> d
         .all()
     )
     transactions = [tx for tx in transactions if tx.id not in active_duplicates]
-    charges = [tx for tx in transactions if tx.amount is not None and tx.amount > 0]
+    from app.services.accounting import card_signal
+    card_ids = {k for k, in db.query(Transaction.id).filter(card_signal())}
+    excluded = paired_ids | card_ids
+    charges = [tx for tx in transactions if tx.id not in excluded and tx.amount is not None and tx.amount > 0]
     likely_count = 0
     confirmed_count = 0
 
@@ -91,6 +94,8 @@ def classify_refunds(db: Session, lookback_days: int = 540, *, commit=True) -> d
             confirmed_count += 1
             continue
 
+        if tx.id in card_ids:
+            continue
         category_root = _effective_category(tx, annotation).split("/", 1)[0].upper()
         if category_root in _NON_REFUND_ROOTS:
             continue
