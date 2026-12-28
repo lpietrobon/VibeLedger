@@ -2390,22 +2390,23 @@ def transfers_list(
 @router.post("/transfers")
 def transfers_create(
     payload: TransferCreateRequest,
+    remember: bool = False,
     db: Session = Depends(get_db),
 ):
     try:
-        pair = transfer_detector.manual_pair(db, payload.txn_a_id, payload.txn_b_id)
+        pair = transfer_detector.manual_pair(db, payload.txn_a_id, payload.txn_b_id, remember=remember)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {"id": pair.id, "status": "paired"}
 
 
 @router.post("/transfers/{pair_id}/confirm")
-def transfers_confirm(pair_id: int, db: Session = Depends(get_db)):
+def transfers_confirm(pair_id: int, remember: bool = False, db: Session = Depends(get_db)):
     pair = db.get(TransferPair, pair_id)
     if not pair:
         raise HTTPException(status_code=404, detail="pair not found")
     try:
-        pair = transfer_detector.confirm_pair(db, pair)
+        pair = transfer_detector.confirm_pair(db, pair, remember=remember)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {"id": pair.id, "confirmed": True}

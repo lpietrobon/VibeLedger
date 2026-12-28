@@ -232,6 +232,14 @@ def _one_sided_structured_card_repayment_evidence(
     }
 
 
+def _approved(pair):
+    try:
+        decision = json.loads(pair.decision_evidence or "{}")
+        return isinstance(decision, dict) and decision.get("remember") is True
+    except ValueError:
+        return False
+
+
 def _has_confirmed_route_signature(
     db: Session, out: Transaction, inn: Transaction, *, exclude_pair_id: int | None = None
 ) -> bool:
@@ -240,6 +248,8 @@ def _has_confirmed_route_signature(
         return False
     pairs = db.query(TransferPair).filter(TransferPair.confirmed == True).all()  # noqa: E712
     for pair in pairs:
+        if pair.detected_by == "auto_confirmed" or not _approved(pair):
+            continue
         if exclude_pair_id is not None and pair.id == exclude_pair_id:
             continue
         historical_out = db.get(Transaction, pair.txn_out_id)
@@ -275,6 +285,8 @@ def _confirmed_route_stable_leg_evidence(
 
     pairs = db.query(TransferPair).filter(TransferPair.confirmed == True).all()  # noqa: E712
     for pair in pairs:
+        if pair.detected_by == "auto_confirmed" or not _approved(pair):
+            continue
         if exclude_pair_id is not None and pair.id == exclude_pair_id:
             continue
         # Automatic decisions are reversible imported deductions, not route
@@ -306,6 +318,17 @@ def _confirmed_route_stable_leg_evidence(
     return None
 
 
+def _shared_reference(out, inn):
+    def reference(t):
+        try:
+            value = json.loads(t.raw_json or "{}")["payment_meta"]["reference_number"]
+            return value.strip() if isinstance(value, str) else ""
+        except (ValueError, KeyError, TypeError):
+            return ""
+    ref = reference(out)
+    return len(ref) >= 8 and len(set(ref)) > 2 and ref == reference(inn)
+
+
 def _auto_confirmation_evidence(
     db: Session, out: Transaction, inn: Transaction, *, exclude_pair_id: int | None = None
 ) -> dict[str, str] | None:
@@ -315,7 +338,14 @@ def _auto_confirmation_evidence(
     here.  A qualifying pair needs independent structured evidence on both legs,
     or a precise route that a person has previously confirmed.
     """
-    if _has_structured_transfer_evidence(out) and _has_structured_transfer_evidence(inn):
+    try:
+        validate_pair(db, out, inn, max_gap_days=3)
+    except ValueError:
+        return None
+    if (_has_structured_transfer_evidence(out) and _has_structured_transfer_evidence(inn)
+            and (_shared_reference(out, inn) or
+                 (_provider_card_payment_detail(out) and _provider_card_payment_detail(inn)
+                  and _is_evidence_qualified_card_repayment(db, out, inn)))):
         return {
             "kind": "two_sided_structured",
             "out_provider_detail": _provider_detail(out),
@@ -448,8 +478,9 @@ def validate_pair(
 
     out_account = db.get(Account, out.account_id)
     in_account = db.get(Account, inn.account_id)
-    out_currency = (out_account.currency or "").upper() if out_account else ""
-    in_currency = (in_account.currency or "").upper() if in_account else ""
+    from app.services.duplicate_corrections import transaction_currency
+    out_currency = transaction_currency(out, out_account) if out_account else None
+    in_currency = transaction_currency(inn, in_account) if in_account else None
     if not out_currency or not in_currency:
         raise ValueError("transfer pair currencies must be known and match")
     if out_currency != in_currency:
@@ -584,7 +615,7 @@ def clear_auto_pairs(db: Session, *, commit=True) -> int:
     return int(deleted or 0)
 
 
-def manual_pair(db: Session, txn_a_id: int, txn_b_id: int) -> TransferPair:
+def manual_pair(db: Session, txn_a_id: int, txn_b_id: int, *, remember=False) -> TransferPair:
     a = db.get(Transaction, txn_a_id)
     b = db.get(Transaction, txn_b_id)
     out, inn = validate_pair(db, a, b)
@@ -599,6 +630,7 @@ def manual_pair(db: Session, txn_a_id: int, txn_b_id: int) -> TransferPair:
         txn_out_id=out.id,
         txn_in_id=inn.id,
         detected_by="manual",
+        decision_evidence=json.dumps({"remember": remember}),
         confirmed=True,
     )
     db.add(pair)
@@ -607,12 +639,15 @@ def manual_pair(db: Session, txn_a_id: int, txn_b_id: int) -> TransferPair:
     return pair
 
 
-def confirm_pair(db: Session, pair: TransferPair) -> TransferPair:
+def confirm_pair(db: Session, pair: TransferPair, *, remember=False) -> TransferPair:
     """Confirm an existing candidate only while its source evidence is valid."""
     out = db.get(Transaction, pair.txn_out_id)
     inn = db.get(Transaction, pair.txn_in_id)
     validate_pair(db, out, inn)
 
+    if pair.confirmed:
+        raise ValueError("Already confirmed")
+    pair.decision_evidence = json.dumps({"remember": remember})
     pair.confirmed = True
     db.commit()
     db.refresh(pair)

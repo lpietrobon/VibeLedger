@@ -69,7 +69,7 @@ def _txn(db, item, account, key, when, amount, name, detail):
 def _history(db, item, checking, card, *, out_name="AUTOPAY CARD REF 1001", in_name="CARD PAYMENT RECEIVED"):
     old_out = _txn(db, item, checking, "old-out", date(2034, 1, 2), 41, out_name, DETAIL_PAYMENT)
     old_in = _txn(db, item, card, "old-in", date(2034, 1, 1), -41, in_name, DETAIL_WAGES)
-    db.add(TransferPair(txn_out_id=old_out.id, txn_in_id=old_in.id, detected_by="manual", confirmed=True))
+    db.add(TransferPair(txn_out_id=old_out.id, txn_in_id=old_in.id, detected_by="manual", decision_evidence='{"remember": true}', confirmed=True))
     return old_out, old_in
 
 

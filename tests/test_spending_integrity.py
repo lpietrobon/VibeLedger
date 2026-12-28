@@ -52,12 +52,9 @@ class Book:
         return t
 
     def refresh(self):
-        # Same sequence as the post-import part of sync_item at c06270f.
+        from app.services.sync_service import finalize_import
+        finalize_import(self.db)
         self.db.commit()
-        transfers.revalidate_auto_confirmed_pairs(self.db)
-        transfers.clear_auto_pairs(self.db)
-        transfers.detect_candidates(self.db)
-        classify_refunds(self.db)
 
     def get(self, path, **params):
         r = self.client.get(path, params=params)
@@ -190,3 +187,28 @@ def test_scope_and_stale_pair():
         b.refresh()
         assert b.client.post(f"/transfers/{old}/confirm").status_code in (404, 409)
         assert not b.db.query(TransferPair).filter_by(confirmed=True).count()
+
+
+def test_generic_external_transfers_must_not_be_auto_confirmed_as_internal():
+    with book() as b:
+        b.add("Payment to tutor", "bank", 100, "11-04", "TRANSFER_OUT_OTHER_TRANSFER_OUT")
+        b.add("Receipt for work", "other", -100, "11-04", "TRANSFER_IN_OTHER_TRANSFER_IN")
+        b.refresh()
+        assert b.db.query(TransferPair).filter_by(confirmed=True).count() == 0
+
+
+def test_late_equal_candidate_same_result_as_single_batch():
+    def run(staged):
+        with book() as b:
+            b.add("Autopay A", "bank", 100, "11-04", CARD)
+            b.add("Payment received", "card", -100, "11-04", CARD)
+            if staged:
+                b.refresh()
+            b.add("Autopay B", "bank", 100, "11-04", CARD)
+            b.refresh()
+            return b.totals(), b.db.query(TransferPair).filter_by(confirmed=True).count()
+    staged, once = run(True), run(False)
+    assert staged == once
+    assert once[1] == 0  # Neither competing debit has unique evidence.
+
+

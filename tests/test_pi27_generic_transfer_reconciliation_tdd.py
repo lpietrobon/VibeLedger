@@ -44,7 +44,7 @@ def _account(db, item: Item, key: str, *, kind="depository", subtype="checking")
 def _transaction(db, item, account, key, when, amount, detail=None, name="synthetic movement"):
     raw_json = None
     if detail:
-        raw_json = json.dumps({"personal_finance_category": {"detailed": detail}})
+        raw_json = json.dumps({"payment_meta": {"reference_number": "fixture-1234"}, "personal_finance_category": {"detailed": detail}})
     txn = Transaction(
         plaid_transaction_id=f"pi27-txn-{key}",
         item_id=item.id,
@@ -110,7 +110,7 @@ def test_previously_confirmed_exact_route_can_auto_confirm_without_provider_meta
         savings = _account(db, item, "history-savings", subtype="savings")
         old_out = _transaction(db, item, checking, "old-out", date(2032, 2, 1), 40, name="Transfer to rainy day")
         old_in = _transaction(db, item, savings, "old-in", date(2032, 2, 1), -40, name="Transfer from checking")
-        db.add(TransferPair(txn_out_id=old_out.id, txn_in_id=old_in.id, detected_by="manual", confirmed=True))
+        db.add(TransferPair(txn_out_id=old_out.id, txn_in_id=old_in.id, detected_by="manual", decision_evidence='{"remember": true}', confirmed=True))
         new_out = _transaction(db, item, checking, "new-out", date(2032, 3, 1), 65, name="Transfer to rainy day")
         new_in = _transaction(db, item, savings, "new-in", date(2032, 3, 2), -65, name="Transfer from checking")
         db.commit()
