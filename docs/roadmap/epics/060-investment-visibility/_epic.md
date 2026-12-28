@@ -75,9 +75,12 @@ Each implementation slice has a test-first contract task and an independent veri
 - Isolated investment ingestion and initial visibility are implemented on `feat/investment-visibility`. A temporary preview uses a separate database with automatic/live sync disabled; the owner authorized a one-time Schwab pull into that copy. Production has not received the ingestion/UI rollout.
 - Holdings now expose readable security names/tickers, provider instrument types, and total cost basis per holding/account. Missing basis is unavailable, not zero; instrument type is not fund look-through allocation. No tax-lot or realized-return feature is claimed.
 - Live activity history is unexpectedly short despite a two-year paginated request. Complete external-flow history and historical valuations are not established. Preserve observed-only coverage; do not derive contributions from cost basis or present unsupported performance.
-- INV-09 remains **in progress / not release-approved**: prior independent findings and responsive interaction verification must be closed against the current source. A reachable preview and owner feedback are not equivalent to independent acceptance.
-- M4–M6 remain future execution: contribution/growth charts, pooled exposure, and validated returns. Provider-history investigation must not be confused with a blocker to all fixture-driven development.
+## Current checkpoint — 2026-12-28
 
+- **M3 is not release-approved.** The last completed independent review failed historical as-of integrity and transaction review drilldowns. Both findings were fixed in `6567dbf` and passed implementer checks.
+- A follow-up review identified another count-parity risk: an older pending transfer can be omitted from the first 1,000 mixed-status pairs. In `bde3313`, the review link requests pending pairs directly; both pending and all-pairs views use server totals and pagination.
+- [INV-09](tasks/INV-09.md) remains **in progress** pending an independent verdict on the fixed revision. [INV-10](tasks/INV-10.md) and [INV-13](tasks/INV-13.md) are not started and remain gated on INV-09. Returns remain downstream of reconciled flows.
+- The isolated preview last showed November 28 data with live sync disabled. Production has not received the Investments UI rollout.
 
 ## Revision Log
 

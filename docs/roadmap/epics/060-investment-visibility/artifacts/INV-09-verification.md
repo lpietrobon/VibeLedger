@@ -141,3 +141,9 @@ The independent verifier tested a clean archive of local source commit `57b1735`
 Local source `6567dbf`: the summary chooses the latest observation per account inside the exact requested bounds and does not fall back to out-of-range data. Holdings are only shown when retained from that same observation; date windows without observations show unavailable rather than zero. Transaction drilldowns keep server-side filters and request up to 500 records at a time, with a Load more action.
 
 Chromium with the independent verifier's synthetic fixtures reproduced the original January selection at 360 and 1280 px: both now show the January $1,300 balance and no December holdings. All three formerly failing transaction drilldowns returned HTTP 200 with matching fixture counts (1 refund, 1 uncategorized, 4 unreviewed); transfer review also returned 200. The production build, typecheck, 77 backend checks and 66 focused frontend checks passed. Port 5174 was updated; its November 28 data and disabled live sync are unchanged. This is implementer verification, not a replacement M3 verdict.
+
+## 2026-12-28 pending-transfer follow-up
+
+The follow-up reviewer flagged that the review summary counted all pending pairs, but the Transfers page fetched only the newest 1,000 mixed-status pairs and computed its count from that page. A pending pair older than 1,000 confirmed pairs could be absent from the drilldown.
+
+Implementation `bde3313` changes the review link to open the pending-only list using the existing API filter. The pending and all-pairs views now use API totals and expose additional pages. Typecheck, the production build and 31 focused tests across transfer API, investment visibility, isolation and review regressions passed. No completed independent browser result was received for this revision. **M3 remains not release-approved; INV-09 remains in progress.**
