@@ -1,11 +1,12 @@
 """INV-07 frozen RED contract for M3 investment visibility (synthetic only)."""
-from datetime import date
+from datetime import datetime
 from tests.test_investment_ingestion import Provider, seed, service, START, END
 from app.db.session import SessionLocal
 from app.services.investment_sync import investment_summary
 
 
-def test_summary_exposes_filtered_holdings_history_and_qualifications():
+def test_summary_exposes_filtered_holdings_history_and_qualifications(monkeypatch):
+    monkeypatch.setattr("app.services.investment_sync.utcnow", lambda: datetime(2026, 1, 20))
     with SessionLocal() as db:
         item_id = seed(db)
         service(Provider()).sync_item(db, item_id, START, END)
@@ -34,3 +35,31 @@ def test_endpoint_accepts_exact_bounds_and_account_scope():
         response = client.get("/investments/summary", params={"start_date":"2026-01-01", "end_date":"2026-01-31", "tax_filter":"roth", "account_ids": 999}, headers=AUTH_HEADERS)
     assert response.status_code == 200
     assert response.json()["effective_range"] == {"start_date":"2026-01-01", "end_date":"2026-01-31"}
+
+
+def test_historical_summary_never_uses_later_values_or_holdings(monkeypatch):
+    with SessionLocal() as db:
+        item_id = seed(db)
+        provider = Provider()
+        collector = service(provider)
+        monkeypatch.setattr("app.services.investment_sync.utcnow", lambda: datetime(2026, 1, 20))
+        collector.sync_item(db, item_id, START, END)
+        monkeypatch.setattr("app.services.investment_sync.utcnow", lambda: datetime(2026, 2, 5))
+        provider.holdings["accounts"][0]["balances"]["current"] = 2000
+        provider.holdings["holdings"][0]["institution_value"] = 1950
+        collector.sync_item(db, item_id, START, END)
+
+        historical = investment_summary(db, start_date=START, end_date=END)
+        missing = investment_summary(db, end_date=datetime(2025, 12, 31).date())
+        latest = investment_summary(db)
+
+    assert historical["total_value"] == historical["accounts"][0]["value"] == 1250
+    assert historical["as_of"]["observed_at"].startswith("2026-01-20")
+    assert historical["snapshot_end_date"] == "2026-01-20"
+    assert [row["value"] for row in historical["history"]] == [1250]
+    assert historical["holdings"] == []
+    assert missing["state"] == "empty"
+    assert missing["total_value"] is None
+    assert missing["history"] == []
+    assert latest["total_value"] == 2000
+    assert latest["holdings"][0]["value"] == 1950

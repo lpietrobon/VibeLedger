@@ -7,6 +7,8 @@ export type InvestmentSummary = {
   holdings: Array<{ account_id: number; security_id: string; name?: string | null; ticker_symbol?: string | null; security_type?: string | null; cost_basis?: Money | null; quantity: number | null; value: Money | null; currency: string | null; observed_at: string | null }>;
   history: Array<{ account_id: number; date: string; value: Money | null; currency: string | null; provenance: string; observed_at: string | null }>;
   state: "not_connected" | "empty" | "available";
+  snapshot_start_date: string | null;
+  snapshot_end_date: string | null;
   as_of: { provenance: string | null; observed_at: string | null };
   effective_range: { start_date: string | null; end_date: string | null };
   gain: Money | null;

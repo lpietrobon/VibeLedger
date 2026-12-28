@@ -226,7 +226,7 @@ def holding_details(holding, security):
 
 
 def investment_summary(db, start_date=None, end_date=None, account_ids=None, tax_filter='all'):
-    now=utcnow().replace(tzinfo=timezone.utc); accounts=[]; holdings=[]; history=[]; total=Decimal(0); complete=True
+    now=utcnow().replace(tzinfo=timezone.utc); accounts=[]; holdings=[]; history=[]; snapshot_dates=[]; total=Decimal(0); complete=True
     query = db.query(Account).filter(Account.type.in_(INVESTMENT_TYPES)).order_by(Account.id)
     if account_ids is not None: query = query.filter(Account.id.in_(account_ids))
     def tax_matches(a):
@@ -239,8 +239,16 @@ def investment_summary(db, start_date=None, end_date=None, account_ids=None, tax
     for a in query.all():
         if not tax_matches(a): continue
         state=db.get(InvestmentSyncState,a.item_id)
-        valuation = db.query(InvestmentValuation).filter_by(account_id=a.id).order_by(
-            InvestmentValuation.as_of_date.desc(), InvestmentValuation.observed_at.desc()).first()
+        valuations = db.query(InvestmentValuation).filter_by(account_id=a.id)
+        latest = valuations.order_by(InvestmentValuation.as_of_date.desc()).first()
+        if start_date is not None:
+            valuations = valuations.filter(InvestmentValuation.as_of_date >= start_date)
+        if end_date is not None:
+            valuations = valuations.filter(InvestmentValuation.as_of_date <= end_date)
+        observed_window = valuations.order_by(InvestmentValuation.as_of_date.asc()).all()
+        valuation = observed_window[-1] if observed_window else None
+        if valuation is not None:
+            snapshot_dates.append(valuation.as_of_date)
         observed = valuation.observed_at if valuation else None
         successful = state.last_success_at if state else None
         if successful and successful.tzinfo is None:
@@ -252,38 +260,32 @@ def investment_summary(db, start_date=None, end_date=None, account_ids=None, tax
         status='missing' if value is None else 'unsupported' if value_currency!='USD' else 'available'
         fresh=bool(observed and successful and state.status=='success'
                    and now-min(observed,successful)<=timedelta(hours=24) and coverage=='present')
-        if status!='available' or coverage!='present': complete=False
+        if status!='available' or (valuation is latest and coverage!='present'): complete=False
         else: total+=value
         accounts.append({'account_id':a.id,'name':a.nickname or a.name,'subtype':a.subtype,
                          'value':float(value) if value is not None else None,
                          'currency':value_currency,'valuation_status':status,'coverage':coverage,
                          'freshness':'fresh' if fresh else 'stale' if observed else 'missing',
                          'observed_at':observed.isoformat() if observed else None})
+        # Only the latest holdings per security are retained. Never present them
+        # as a historical snapshot unless collected with the selected valuation.
         if value is not None:
             holdings.extend({**holding_details(h, security), 'account_id':a.id, 'security_id':h.security_id, 'quantity':float(h.quantity) if h.quantity is not None else None,
                              'value':float(h.value) if h.value is not None else None, 'currency':h.currency, 'observed_at':h.observed_at.isoformat() if h.observed_at else None}
-                            for h, security in db.query(InvestmentHolding, InvestmentSecurity).outerjoin(InvestmentSecurity, InvestmentHolding.security_id == InvestmentSecurity.security_id).filter(InvestmentHolding.account_id == a.id, InvestmentHolding.is_current.is_(True)).all())
-        valuations = db.query(InvestmentValuation).filter_by(account_id=a.id).order_by(InvestmentValuation.as_of_date.asc())
-        for v in valuations:
-            if (start_date is None or v.as_of_date >= start_date) and (end_date is None or v.as_of_date <= end_date):
-                history.append({'account_id':a.id, 'date':v.as_of_date.isoformat(), 'value':float(v.value) if v.value is not None else None,
-                                'currency':v.currency, 'provenance':'observed', 'observed_at':v.observed_at.isoformat() if v.observed_at else None})
-    # A requested transaction window may predate the first observed valuation. Keep
-    # that provenance visible rather than manufacturing a zero/blank snapshot.
-    if accounts and not history:
-        for a in query.all():
-            if not tax_matches(a): continue
-            latest = db.query(InvestmentValuation).filter_by(account_id=a.id).order_by(InvestmentValuation.as_of_date.desc()).first()
-            if latest:
-                history.append({'account_id':a.id, 'date':latest.as_of_date.isoformat(), 'value':float(latest.value) if latest.value is not None else None,
-                                'currency':latest.currency, 'provenance':'observed', 'observed_at':latest.observed_at.isoformat() if latest.observed_at else None})
+                            for h, security in db.query(InvestmentHolding, InvestmentSecurity).outerjoin(InvestmentSecurity, InvestmentHolding.security_id == InvestmentSecurity.security_id).filter(InvestmentHolding.account_id == a.id, InvestmentHolding.is_current.is_(True), InvestmentHolding.observed_at == valuation.observed_at).all())
+        for v in observed_window:
+            history.append({'account_id':a.id, 'date':v.as_of_date.isoformat(), 'value':float(v.value) if v.value is not None else None,
+                            'currency':v.currency, 'provenance':'observed', 'observed_at':v.observed_at.isoformat() if v.observed_at else None})
     state = 'not_connected' if not accounts else 'empty' if not history else 'available'
     currencies = sorted({x['currency'] for x in accounts if x['currency']})
     observed_dates = [x['date'] for x in history]
     return {'accounts':accounts,'total_value':float(total) if accounts and complete else None,
             'currency': currencies[0] if len(currencies) == 1 else None,
             'holdings':holdings, 'history':history, 'state':state,
-            'as_of': {'provenance':'observed' if history else None, 'observed_at':max((x['observed_at'] for x in history), default=None)},
+            'as_of': {'provenance':'observed' if history else None,
+                      'observed_at':max((x['observed_at'] for x in accounts if x['observed_at']), default=None)},
+            'snapshot_start_date': min(snapshot_dates).isoformat() if snapshot_dates else None,
+            'snapshot_end_date': max(snapshot_dates).isoformat() if snapshot_dates else None,
             'effective_range': {'start_date': start_date.isoformat() if start_date else None, 'end_date': end_date.isoformat() if end_date else None},
             'gain':None, 'history_coverage':'observed_only','duplicate_account_coverage':'unverified',
             'completeness':'complete' if complete else 'partial',
