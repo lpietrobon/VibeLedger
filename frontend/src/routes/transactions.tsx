@@ -102,7 +102,7 @@ export default function TransactionsPage() {
     enabled: validDateRange,
     queryKey: ["all-tx", accountIds, transactionId, serverQuery, category, startDate, endDate, limit, sort, order],
     queryFn: () => getTransactions({
-      accountIds: transactionId ? null : accountIds, transactionId, query: serverQuery, category, startDate, endDate, limit,
+      ...(transactionId ? {transactionId} : accountIds ? {accountIds} : {}), query: serverQuery, category, startDate, endDate, limit,
       sort: sort === "amount" ? "amount" : "date",
       order: order === "asc" ? "asc" : "desc",
     }),
@@ -295,13 +295,14 @@ export default function TransactionsPage() {
           </div>
         ) : null}
         <div className="flex items-center gap-2">
+          <button type="button" className="text-xs underline" onClick={() => applySearch("is:needs-review")}>Needs review</button>
           <SearchBar value={query} onChange={applySearch} onDraftChange={(draft) => setSearchPending(draft !== query)} placeholder="Search transactions…"
             className="min-w-0 flex-1" showMobileFacets={false} />
           <div className="hidden w-32 shrink-0 lg:block">{dateControl}</div>
           <div className="hidden w-40 shrink-0 lg:block">{categoryControl}</div>
           <button type="button" onClick={() => setOnlyUnreviewed((v) => !v)} aria-pressed={onlyUnreviewed}
             className={`hidden shrink-0 rounded-md border px-3 text-sm lg:block lg:h-9 ${onlyUnreviewed ? "border-amber-300 bg-amber-50 text-amber-800" : "border-input hover:bg-secondary"}`}>
-            Needs review
+            Unreviewed
           </button>
           <button type="button" onClick={() => setFiltersOpen(true)}
             className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-md border border-input px-3 text-sm lg:hidden">
@@ -337,7 +338,7 @@ export default function TransactionsPage() {
               </label>
               <label className="flex min-h-10 items-center gap-2 text-sm">
                 <input type="checkbox" checked={onlyUnreviewed} onChange={(event) => setOnlyUnreviewed(event.target.checked)} />
-                Needs review
+                Unreviewed
               </label>
               <SearchChips query={query} onChange={applySearch} />
             </div>
@@ -521,9 +522,9 @@ export default function TransactionsPage() {
                       ) : t.is_transfer_candidate ? (
                         <span
                           className="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-700"
-                          title="Possible transfer — still included in income and spending until confirmed"
+                          title="Open Data Health to check how this transaction affects totals"
                         >
-                          Possible transfer · counted
+                          Possible transfer · review
                         </span>
                       ) : t.pending ? (
                         <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-700">

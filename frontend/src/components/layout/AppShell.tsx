@@ -78,7 +78,9 @@ export function AppShell({ children }: { children: ReactNode }) {
           </nav>
 
           <div className="ml-auto flex items-center gap-2">
-            <AccountScopeSelector />
+            <a href={appHref("/data-health")} className="whitespace-nowrap text-xs font-medium underline underline-offset-4"
+              aria-current={pathname === "/data-health" ? "page" : undefined}>Data Health</a>
+            {pathname !== "/data-health" && <AccountScopeSelector />}
             <span className="hidden text-xs text-muted-foreground sm:inline" role="status" aria-live="polite">
               {sync.isPending
                 ? "Fetching latest data…"

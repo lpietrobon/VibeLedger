@@ -1,6 +1,7 @@
 import { lazy, Suspense } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
+const HealthPage = lazy(() => import("@/routes/data-health"));
 const AccountsPage = lazy(() => import("@/routes/accounts"));
 const AddAccountPage = lazy(() => import("@/routes/add-account"));
 const InsightsPage = lazy(() => import("@/routes/insights"));
@@ -29,6 +30,7 @@ const ROUTES: Record<string, React.ComponentType> = {
   "/overview": OverviewPage,
   "/transactions": TransactionsPage,
   "/accounts": AccountsPage,
+  "/data-health": HealthPage,
   "/more": MorePage,
   "/rules": RulesPage,
   "/transfers": TransfersPage,

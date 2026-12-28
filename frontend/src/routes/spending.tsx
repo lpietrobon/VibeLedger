@@ -129,7 +129,7 @@ export default function SpendingPage() {
           <div key={i} className="h-16 animate-pulse rounded-lg bg-secondary" />)}
       </div>
       {s?.reporting.comparisonQualification ? <p className="mt-2 text-xs text-muted-foreground">
-        {s.reporting.comparisonQualification}
+        {s.reporting.comparisonQualification} <a className="underline" href={basePath + "/data-health"}>Review Data Health</a>
       </p> : null}
       {summary.isError ? <p role="alert" className="mt-2 text-sm text-red-600">{summary.error.message}</p> : null}
       <Section title="Cumulative spending" className="mt-3"

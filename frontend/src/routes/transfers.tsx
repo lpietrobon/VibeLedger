@@ -9,19 +9,14 @@ import { invalidateLedger } from "@/lib/api/cache";
 
 const basePath = import.meta.env.BASE_URL.replace(/\/+$/, "");
 
-function txHref(date?: string | null, name?: string | null) {
-  const params = new URLSearchParams();
-  if (date) {
-    params.set("startDate", date);
-    params.set("endDate", date);
-  }
-  if (name) params.set("query", name);
-  return `${basePath}/transactions?${params.toString()}`;
+function txHref(id: number) {
+  return `${basePath}/transactions?transactionId=${id}`;
 }
 
 export default function TransfersPage() {
   const queryClient = useQueryClient();
-  const transfers = useQuery({ queryKey: ["transfers"], queryFn: getTransfers });
+  const [offset, setOffset] = useState(0);
+  const transfers = useQuery({ queryKey: ["transfers", offset], queryFn: () => getTransfers(offset) });
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const items = transfers.data?.items ?? [];
   const pending = transfers.data?.pending ?? 0;
@@ -73,10 +68,10 @@ export default function TransfersPage() {
 
       {transfers.isError ? <p role="alert" className="mb-3 text-sm text-red-600">Could not load transfers: {transfers.error.message}</p> : null}
       <p className="mb-3 text-sm text-muted-foreground">
-        Possible transfers remain in income and spending until confirmed. Unpairing only removes the relationship; it does not delete either transaction.
+        Confirming a transfer excludes both sides. Unpairing keeps both transactions.
       </p>
       <p className="mb-3 text-sm text-muted-foreground">
-        Detection can only suggest a transfer when both posted sides appear in linked-account history. Unmatched payments remain counted and are not silently treated as transfers.
+        Detection can only suggest a transfer when both posted sides appear in linked-account history. Unresolved card payments appear separately in Data Health.
       </p>
 
       <Section title="Transfer pairs">
@@ -111,10 +106,10 @@ export default function TransfersPage() {
                     ) : null}
                   </td>
                   <td className="max-w-[280px] py-2 text-muted-foreground">
-                    <a className="block truncate hover:underline" href={txHref(item.out.date, item.out.name)}>
+                    <a className="block truncate hover:underline" href={txHref(item.out.transaction_id)}>
                       {item.out.name ?? `Transaction ${item.out.transaction_id}`}
                     </a>
-                    <a className="block truncate hover:underline" href={txHref(item.in.date, item.in.name)}>
+                    <a className="block truncate hover:underline" href={txHref(item.in.transaction_id)}>
                       {item.in.name ?? `Transaction ${item.in.transaction_id}`}
                     </a>
                   </td>
@@ -128,7 +123,7 @@ export default function TransfersPage() {
                         (item.confirmed ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700")
                       }
                     >
-                      {item.confirmed ? "Confirmed · excluded" : "Needs review · counted"}
+                      {item.confirmed ? "Confirmed · excluded" : "Needs review"}
                     </span>
                   </td>
                   <td className="py-2">
@@ -170,7 +165,7 @@ export default function TransfersPage() {
                     (item.confirmed ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700")
                   }
                 >
-                  {item.confirmed ? "Confirmed · excluded" : "Needs review · counted"}
+                  {item.confirmed ? "Confirmed · excluded" : "Needs review"}
                 </span>
               </div>
               <div className="truncate font-medium">
@@ -178,10 +173,10 @@ export default function TransfersPage() {
                 <span className="mx-1 text-muted-foreground">→</span>
                 {item.in.account_name ?? `Account ${item.in.account_id}`}
               </div>
-              <a className="mt-1 block truncate text-xs text-sky-700" href={txHref(item.out.date, item.out.name)}>
+              <a className="mt-1 block truncate text-xs text-sky-700" href={txHref(item.out.transaction_id)}>
                 {item.out.name ?? `Transaction ${item.out.transaction_id}`}
               </a>
-              <a className="block truncate text-xs text-sky-700" href={txHref(item.in.date, item.in.name)}>
+              <a className="block truncate text-xs text-sky-700" href={txHref(item.in.transaction_id)}>
                 {item.in.name ?? `Transaction ${item.in.transaction_id}`}
               </a>
               <div className="mt-1 text-xs text-muted-foreground">
@@ -222,6 +217,10 @@ export default function TransfersPage() {
           </div>
         ) : null}
       </Section>
+      <div className="flex gap-4 py-3 text-sm">
+        {offset > 0 && <button onClick={() => setOffset(offset - 100)}>Previous pairs</button>}
+        {offset + 100 < (transfers.data?.total ?? 0) && <button onClick={() => setOffset(offset + 100)}>Next pairs</button>}
+      </div>
     </AppShell>
   );
 }

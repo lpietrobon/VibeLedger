@@ -28,7 +28,7 @@ import { CATEGORY_COLORS } from "./theme";
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "/vibeledger/api";
 const MAX_PAGE_SIZE = 500;
 
-const jsonFetch = async <T>(
+export const jsonFetch = async <T>(
   path: string,
   params?: Record<string, string | number | boolean | number[] | undefined>,
   init?: RequestInit,
@@ -517,8 +517,8 @@ export async function applyCategoryRules(): Promise<{ updated_count: number; wou
 
 // --- Transfers ---
 
-export async function getTransfers(): Promise<TransfersResponse> {
-  return jsonFetch<TransfersResponse>("/transfers", { limit: 1000 });
+export async function getTransfers(offset = 0): Promise<TransfersResponse> {
+  return jsonFetch<TransfersResponse>("/transfers", { limit: 100, offset });
 }
 
 export async function detectTransfers(): Promise<{ created: number; pair_ids: number[] }> {

@@ -157,6 +157,7 @@ export default function OverviewPage() {
         </Section>
 
         <Section title="Needs attention">
+          <a href={basePath + "/data-health"} className="block pb-3 text-sm underline">All accounting issues and checks</a>
           {s ? (
             <ul className="divide-y divide-border">
               <AttentionRow
