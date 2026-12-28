@@ -571,6 +571,12 @@ def _apply_search_query(query, parsed):
     if parsed.date_to:
         query = query.filter(Transaction.date <= parsed.date_to)
 
+    if "needs-review" in parsed.flags:
+        from app.services.accounting import unresolved
+        query = posted_activity(query).filter(or_(
+            unresolved(), TransactionAnnotation.refund_status == "likely",
+            Transaction.id.in_(db.query(TransferPair.txn_out_id).filter_by(confirmed=False)),
+            Transaction.id.in_(db.query(TransferPair.txn_in_id).filter_by(confirmed=False))))
     if "unreviewed" in parsed.flags:
         query = query.filter(
             or_(
@@ -2444,3 +2450,9 @@ def transfers_delete(pair_id: int, db: Session = Depends(get_db)):
     db.delete(pair)
     db.commit()
     return {"status": "unpaired", "remembered": True}
+
+
+@router.get("/analytics/data-health")
+def data_health(db: Session = Depends(get_db)):
+    from app.services.data_health import health
+    return health(db)

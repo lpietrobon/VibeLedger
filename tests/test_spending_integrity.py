@@ -244,3 +244,25 @@ def test_payment_treatment_reversible_without_changing_review_state():
             assert response.status_code == 200
             assert b.totals() == (expected, 0)
             assert b.db.scalar(text("SELECT expense_amount FROM effective_transactions")) == expected
+
+
+def test_household_checks_review_and_reversal():
+    with book() as b:
+        b.purchases()
+        out = b.add("Autopay", "bank", 30, "11-22", CARD)
+        inn = b.add("Received", "card", -30, "11-28", CARD)
+        b.refresh()
+        path = "/analytics/data-health"
+        data = b.get(path)
+        statuses = {c["group"]: c["status"] for c in data["checks"]}
+        assert statuses["Posted contributions"] == "pass"
+        assert statuses["Sync within 48 hours"] == "review"
+        assert statuses["Transfer integrity"] == "unknown"
+        issue = next(i for i in data["issues"] if i.get("payment") == out.id)
+        assert issue["match"] == inn.id
+        assert len(issue["records"]) == 2
+        pair = b.client.post("/transfers", json={"txn_a_id": out.id, "txn_b_id": inn.id}).json()
+        assert not any(i.get("payment") for i in b.get(path)["issues"])
+        assert b.client.delete(f"/transfers/{pair['id']}").is_success
+        assert sum(bool(i.get("payment")) for i in b.get(path)["issues"]) == 2
+        assert not any(i.get("match") for i in b.get(path)["issues"])

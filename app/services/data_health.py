@@ -1,0 +1,148 @@
+"""Read-only household checks over posted ledger evidence."""
+from collections import defaultdict
+from datetime import timedelta
+from decimal import Decimal
+
+from sqlalchemy import func, text
+
+from app.core.time import utcnow
+from app.models.models import (Account, AccountBalanceSnapshot, DuplicateCorrection,
+                               Item, SyncState, Transaction, TransferPair)
+from app.services.transfer_detector import _rejected_pairs, validate_pair
+
+
+def check_membership(db):
+    """Validate both sides independently of the matching score."""
+    rows = db.execute(text("""
+        SELECT p.id FROM transfer_pairs p
+        LEFT JOIN effective_transactions o ON o.id = p.txn_out_id
+        LEFT JOIN effective_transactions i ON i.id = p.txn_in_id
+        WHERE p.confirmed = 1 AND (
+            o.id IS NULL OR i.id IS NULL OR o.pending OR i.pending
+            OR o.account_id = i.account_id OR o.amount <= 0 OR i.amount >= 0
+            OR round(o.amount * 100) != -round(i.amount * 100)
+            OR o.currency IS NULL OR i.currency IS NULL OR o.currency != i.currency
+            OR o.currency IN ('CONFLICT','UNOFFICIAL')
+            OR o.is_refund OR i.is_refund OR o.payment_kind IS NOT NULL OR i.payment_kind IS NOT NULL
+            OR o.expense_amount != 0 OR i.income_amount != 0
+            OR EXISTS (SELECT 1 FROM duplicate_corrections d WHERE d.status='active'
+                AND (d.duplicate_transaction_id IN (o.id,i.id) OR d.canonical_transaction_id IN (o.id,i.id))))
+    """)).scalars()
+    return set(rows)
+
+
+def health(db):
+    now = utcnow()
+    cutoff = now - timedelta(hours=48)
+    checks, issues, decisions = [], [], []
+
+    def add(group, title, ids=(), severity="review", **extra):
+        issues.append(dict(group=group, title=title, ids=list(ids), severity=severity, **extra))
+
+    def finish(group, checked, available=True):
+        found = [i for i in issues if i["group"] == group]
+        status = ("error" if any(i["severity"] == "error" for i in found) else
+                  "review" if found else "pass" if checked and available else "unknown")
+        checks.append(dict(group=group, status=status, checked=checked, count=len(found)))
+
+    items = db.query(Item).filter(Item.status == "active").all()
+    for item in items:
+        state = db.get(SyncState, item.id)
+        last = state and state.last_success_at
+        if not last or last < cutoff or state.last_error_code or state.consecutive_failures:
+            reason = "Last success " + str(last) + " UTC" if last else "No successful sync recorded"
+            if state and (state.last_error_code or state.consecutive_failures):
+                reason = "Sync failed. " + reason
+            add("Sync within 48 hours", f"{item.institution_name or 'Connection'} · {reason}", link="/accounts")
+    fresh = bool(items) and not issues
+    finish("Sync within 48 hours", len(items))
+    pulls = dict(db.query(AccountBalanceSnapshot.account_id, func.max(AccountBalanceSnapshot.pulled_at))
+                 .filter(AccountBalanceSnapshot.current_balance.isnot(None))
+                 .group_by(AccountBalanceSnapshot.account_id).all())
+    accounts = db.query(Account).filter(Account.item_id.in_([i.id for i in items])).all()
+    for a in accounts:
+        if a.current_balance is None or a.id not in pulls or pulls[a.id] < cutoff:
+            add("Recent balance snapshots", f"{a.nickname or a.name} · missing or stale balance", link="/accounts")
+    finish("Recent balance snapshots", len(accounts), fresh)
+    finish("Balance reconciliation · cutoffs unverified", 0)
+    finish("Complete history · unverified", 0)
+
+    pairs = db.query(TransferPair).order_by(TransferPair.id).all()
+    invalid = check_membership(db)
+    paired = set()
+    for p in pairs:
+        ids = [p.txn_out_id, p.txn_in_id]
+        paired.update(ids)
+        if p.id in invalid:
+            add("Transfer integrity", "Invalid transfer membership or contribution", ids, "error", link="/transfers")
+        elif not p.confirmed:
+            add("Transfer suggestions", "Possible internal transfer", ids, pair=p.id)
+    finish("Transfer integrity", sum(p.confirmed for p in pairs))
+    finish("Transfer suggestions", len(pairs), fresh)
+
+    suppressed = set()
+    corrections = db.query(DuplicateCorrection).filter_by(status="active").all()
+    for c in corrections:
+        suppressed.add(c.duplicate_transaction_id)
+        ids = [c.canonical_transaction_id, c.duplicate_transaction_id]
+        a, b = [db.get(Transaction, k) if k else None for k in ids]
+        if not a or not b or a.account_id != b.account_id or a.amount != b.amount or a.id == b.id:
+            add("Duplicate corrections", "Inconsistent correction", [k for k in ids if k], "error", link="/transactions")
+    finish("Duplicate corrections", len(corrections))
+
+    held = defaultdict(list)
+    evidence = {}
+    count = 0
+    for row in db.execute(text("""
+        SELECT id, date, amount, account_name, account_nickname, name, currency, is_transfer,
+               payment_signal, payment_kind, refund_status, expense_amount, income_amount
+        FROM effective_transactions WHERE pending=0 ORDER BY date, id
+    """)).mappings():
+        k = row["id"]
+        if k in suppressed:
+            if row["expense_amount"] or row["income_amount"]:
+                add("Posted contributions", "Suppressed duplicate contributes to totals", [k], "error")
+            continue
+        count += 1
+        if row["currency"] != "USD":
+            add("Reporting currency", "Unsupported or unknown currency", [k])
+        if row["is_transfer"]:
+            continue
+        amount = Decimal(str(row["amount"]))
+        if row["payment_signal"] or row["payment_kind"] == "own":
+            if row["expense_amount"] or row["income_amount"]:
+                add("Posted contributions", "Held payment contributes to totals", [k], "error")
+        elif Decimal(str(row["expense_amount"])) - Decimal(str(row["income_amount"])) != amount:
+            add("Posted contributions", "Posting does not reconcile to recorded amount", [k], "error")
+        if row["refund_status"] == "likely":
+            add("Likely refunds", "Likely refund · reduces spending", [k])
+        if row["payment_signal"]:
+            held[amount].append(k)
+        if row["payment_kind"]:
+            decisions.append(dict(title="Payment classified as " + row["payment_kind"], ids=[k], undo=k))
+        if row["payment_signal"] or row["payment_kind"] or k in paired or row["refund_status"] == "likely":
+            evidence[k] = dict(date=row["date"], account=row["account_nickname"] or row["account_name"],
+                               name=row["name"], amount=amount, currency=row["currency"],
+                               spend=row["expense_amount"], income=row["income_amount"])
+    rejected = _rejected_pairs(db)
+    for amount, ids in held.items():
+        for k in ids:
+            extra = {}
+            opposite = held.get(-amount, [])
+            if amount > 0 and len(ids) == len(opposite) == 1 and k not in paired and opposite[0] not in paired:
+                other = opposite[0]
+                if (k, other) not in rejected:
+                    try:
+                        validate_pair(db, db.get(Transaction, k), db.get(Transaction, other))
+                    except ValueError:
+                        pass
+                    else:
+                        extra["match"] = other
+            add("Card payments", "Unresolved card payment · excluded from spending and income", [k], payment=k, **extra)
+    for group in ("Posted contributions", "Reporting currency", "Likely refunds", "Card payments"):
+        finish(group, count, fresh or group == "Posted contributions")
+    issues.sort(key=lambda i: i["severity"] != "error")
+    for issue in issues + decisions:
+        issue["records"] = [dict(id=k, **evidence.get(k, {})) for k in issue["ids"] + (
+            [issue["match"]] if "match" in issue else [])]
+    return dict(checked_at=now.isoformat() + "Z", checks=checks, issues=issues, decisions=decisions)
