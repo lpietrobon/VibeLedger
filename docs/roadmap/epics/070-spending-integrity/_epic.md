@@ -1,8 +1,8 @@
 ---
 id: 070-spending-integrity
 title: Trustworthy spending and review with Plaid alone
-status: planned
-owner: null
+status: in-progress
+owner: Codex
 created: 2026-12-28
 revision: 2
 ---
@@ -19,6 +19,8 @@ Count purchases once across accounts and show what is unresolved. Read [the inte
 - Use the repository scanner to refresh generated indexes. Recheck main and investment PR #27 before integration. The archive contains proposed additive documents only.
 
 ## Revision Log
+
+- 2026-12-28 — [Branch implementation, policy changes and remaining checks](artifacts/SI-08-branch.md). Release acceptance remains open.
 
 - rev 2 (2026-12-28) — Include Data Health with passing checks and all open issues.
 - rev 1 (2026-12-28) — Proposed after the household card repayment incident and independent consolidation review.
