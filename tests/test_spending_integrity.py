@@ -212,3 +212,35 @@ def test_late_equal_candidate_same_result_as_single_batch():
     assert once[1] == 0  # Neither competing debit has unique evidence.
 
 
+def test_delayed_own_payment_never_inflates_ordinary_spend_or_income():
+    with book() as b:
+        b.purchases()
+        b.add("Autopay", "bank", 30, "11-22", CARD)
+        b.add("Payment received", "card", -30, "11-28", CARD)
+        b.refresh()
+        window = dict(start_date="2026-11-01", end_date="2026-11-30")
+        days = b.get("/analytics/timeline-spikes", **window)["days"]
+        line = b.get("/analytics/cumulative-spend", **window)
+        summary = b.get("/analytics/spending-summary", **window)
+        observed = (sum(d["amount"] for d in days),
+                    [p["current"] for p in line if p["current"] is not None][-1],
+                    summary["total"], b.totals())
+        assert observed == (30, 30, 30, (30, 0))
+
+
+        report = summary["reporting"]
+        assert (report["unresolved_outgoing"], report["unresolved_incoming"]) == (30, 30)
+        pair = transfers.manual_pair(b.db, 3, 4)
+        assert b.get("/analytics/spending-summary", **window)["reporting"]["unresolved_count"] == 0
+
+
+def test_payment_treatment_reversible_without_changing_review_state():
+    with book() as b:
+        tx = b.add("card debit", "bank", 17, "11-02", CARD)
+        b.refresh()
+        path = f"/transactions/{tx.id}/annotation"
+        for kind, expected in [("external", 17), ("own", 0), ("auto", 0)]:
+            response = b.client.patch(path, json={"payment_kind": kind})
+            assert response.status_code == 200
+            assert b.totals() == (expected, 0)
+            assert b.db.scalar(text("SELECT expense_amount FROM effective_transactions")) == expected

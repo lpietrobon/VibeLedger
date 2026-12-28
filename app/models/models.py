@@ -124,6 +124,7 @@ class TransactionAnnotation(Base):
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     reviewed: Mapped[bool] = mapped_column(Boolean, default=False)
     is_transfer_override: Mapped[bool] = mapped_column(Boolean, default=False)
+    payment_kind: Mapped[str | None] = mapped_column(String(16), nullable=True)
     refund_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
     refund_match_transaction_id: Mapped[int | None] = mapped_column(
         ForeignKey("transactions.id"), nullable=True, index=True

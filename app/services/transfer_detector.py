@@ -455,6 +455,11 @@ def validate_pair(
         raise ValueError("transfer pair must use active linked accounts")
 
     ann = db.query(TransactionAnnotation).filter_by(transaction_id=inn.id).first()
+    if db.query(TransactionAnnotation).filter(
+        TransactionAnnotation.transaction_id.in_([out.id, inn.id]),
+        TransactionAnnotation.payment_kind.isnot(None)
+    ).first():
+        raise ValueError("Reset payment treatment before pairing")
     from app.services.refund_detector import _plaid_refund_code
     if (ann and ann.refund_status in ("confirmed", "likely")) or (
         _plaid_refund_code(inn) and not (ann and ann.refund_status == "not_refund")
@@ -529,6 +534,8 @@ def detect_candidates(db: Session, window_days: int = 3, *, commit=True) -> list
             continue
         for in_txn in inflows_by_amount.get(out_txn.amount, ()):
             if in_txn.id in paired or in_txn.account_id == out_txn.account_id:
+                continue
+            if abs((in_txn.date - out_txn.date).days) > max(window_days, CARD_PAYMENT_REVERSE_GAP_DAYS):
                 continue
             if (out_txn.id, in_txn.id) in rejected:
                 continue  # the user already said these two are not a transfer

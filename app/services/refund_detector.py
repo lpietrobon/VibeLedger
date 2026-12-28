@@ -77,7 +77,7 @@ def classify_refunds(db: Session, lookback_days: int = 540, *, commit=True) -> d
             continue
 
         annotation = annotations.get(tx.id)
-        if annotation and annotation.refund_status in {"confirmed", "not_refund"}:
+        if annotation and (annotation.payment_kind or annotation.refund_status in {"confirmed", "not_refund"}):
             continue
         
 

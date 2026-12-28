@@ -421,6 +421,7 @@ class SyncService:
             TransactionAnnotation.refund_match_transaction_id == txn_id
         ).update(
             {
+                TransactionAnnotation.payment_kind: None,
                 TransactionAnnotation.refund_status: None,
                 TransactionAnnotation.refund_match_transaction_id: None,
                 TransactionAnnotation.refund_reason: None,

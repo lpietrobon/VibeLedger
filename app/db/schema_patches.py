@@ -154,6 +154,9 @@ def apply_patches(engine: Engine) -> None:
                 "ADD COLUMN merchant_name_override VARCHAR(255)"
             ))
 
+    if not _has_column(engine, "transaction_annotations", "payment_kind"):
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE transaction_annotations ADD COLUMN payment_kind VARCHAR(16)"))
     if not _has_column(engine, "transaction_annotations", "refund_status"):
         with engine.begin() as conn:
             conn.execute(text(
@@ -220,9 +223,13 @@ def apply_patches(engine: Engine) -> None:
     # Plaid->friendly category CASE is generated from the shared PLAID_FRIENDLY_MAP
     # (app/services/category_resolver.py) so the view and the API agree.
     from app.services.category_resolver import PLAID_DETAILED_FRIENDLY_MAP, PLAID_FRIENDLY_MAP
-    from app.services.accounting import currency_expression
+    from app.services.accounting import currency_expression, unresolved
+    from app.models.models import TransactionAnnotation
     from app.models.models import Account, Transaction
 
+    unresolved_sql = str(unresolved(
+        Transaction.__table__.alias("t").c, TransactionAnnotation.__table__.alias("ta").c
+    ).compile(dialect=engine.dialect, compile_kwargs={"literal_binds": True}))
     currency_sql = str(currency_expression(
         Transaction.__table__.alias("t").c, Account.__table__.alias("a").c
     ).compile(dialect=engine.dialect, compile_kwargs={"literal_binds": True}))
@@ -269,7 +276,8 @@ def apply_patches(engine: Engine) -> None:
                 COALESCE(a.nickname, a.name || ' \xb7\xb7' || a.mask)
                     AS effective_account_name,
                 COALESCE(ta.is_transfer_override, 0) AS is_transfer_override,
-                ta.refund_status,
+                ta.refund_status, ta.payment_kind,
+                CASE WHEN {unresolved_sql} THEN 1 ELSE 0 END AS payment_signal,
                 ta.refund_match_transaction_id,
                 ta.refund_reason,
                 CASE WHEN t.amount < 0 AND ta.refund_status IN ('confirmed', 'likely') THEN 1 ELSE 0 END
@@ -302,11 +310,13 @@ def apply_patches(engine: Engine) -> None:
                 LEFT JOIN categorized original ON original.id = c.refund_match_transaction_id
             )
             SELECT effective.*,
-                CASE WHEN pending = 0 AND is_transfer = 0 AND (amount > 0 OR is_refund = 1)
+                CASE WHEN pending = 0 AND is_transfer = 0
+                    AND payment_signal = 0 AND COALESCE(payment_kind, '') != 'own' AND (amount > 0 OR is_refund = 1)
                     AND NOT EXISTS (SELECT 1 FROM duplicate_corrections dc
                         WHERE dc.status = 'active' AND dc.duplicate_transaction_id = effective.id)
                     THEN amount ELSE 0 END AS expense_amount,
-                CASE WHEN pending = 0 AND is_transfer = 0 AND amount < 0 AND is_refund = 0
+                CASE WHEN pending = 0 AND is_transfer = 0
+                    AND payment_signal = 0 AND COALESCE(payment_kind, '') != 'own' AND amount < 0 AND is_refund = 0
                     AND NOT EXISTS (SELECT 1 FROM duplicate_corrections dc
                         WHERE dc.status = 'active' AND dc.duplicate_transaction_id = effective.id)
                     THEN -amount ELSE 0 END AS income_amount

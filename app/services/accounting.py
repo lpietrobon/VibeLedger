@@ -86,7 +86,15 @@ def reporting_scope(db, start=None, end=None, *, include_transfers=False, expens
         q = q.filter(Transaction.amount > 0)
     rows = q.group_by(currency_expression()).all()
     metadata = currency_reporting(row[0] for row in rows)
+    held = q.with_entities(func.count(Transaction.id),
+                           func.sum(case((Transaction.amount > 0, Transaction.amount), else_=0)),
+                           func.sum(case((Transaction.amount < 0, -Transaction.amount), else_=0))
+                           ).outerjoin(TransactionAnnotation, TransactionAnnotation.transaction_id == Transaction.id)
+    count, outgoing, incoming = exclude_confirmed_transfers(held).filter(unresolved()).one()
     metadata.update({
+        "unresolved_count": count,
+        "unresolved_outgoing": float(outgoing or 0),
+        "unresolved_incoming": float(incoming or 0),
         "start_date": str(start) if start else None,
         "end_date": str(end) if end else None,
         "recorded_row_count": sum(row[1] for row in rows),
@@ -107,14 +115,20 @@ def comparison_reporting(db, bounds, *, account_ids=None):
         f"{prior_days} days. Raw totals are not normalized for duration."
         if current_days != prior_days else ""
     )
+    warnings = []
+    for label, scope in [("Selected", current), ("Previous", previous)]:
+        if scope["unresolved_count"]:
+            warnings.append(f"{label} period provisional. Excluded card payments awaiting review "
+                            f"({scope['unresolved_count']}) · ${scope['unresolved_outgoing']:,.2f} outgoing "
+                            f"and ${scope['unresolved_incoming']:,.2f} incoming.")
     return {
         **current,
         "reporting_date": str(end),
         "current_period": current,
         "previous_period": previous,
-        "comparison_available": bool(current["recorded_row_count"] and previous["recorded_row_count"]),
+        "comparison_available": not warnings and bool(current["recorded_row_count"] and previous["recorded_row_count"]),
         "comparison_qualification": (
-            "Comparison of recorded activity only; historical coverage is unverified."
+            " ".join(warnings) + " Comparison of recorded activity only; historical coverage is unverified."
             + duration_warning
         ),
     }
@@ -145,13 +159,33 @@ def is_refund():
     return (Transaction.amount < 0) & TransactionAnnotation.refund_status.in_(["confirmed", "likely"])
 
 
+def card_signal(t=Transaction):
+    raw = case((func.json_valid(t.raw_json), t.raw_json), else_="{}")
+    detail = func.upper(func.json_extract(raw, "$.personal_finance_category.detailed"))
+    def accounts(kind):
+        return t.account_id.in_(select(Account.id).where(Account.type == kind).correlate(None))
+    direction = ((t.amount > 0) & accounts("depository")) | ((t.amount < 0) & accounts("credit"))
+    return direction & func.coalesce(detail.in_(["LOAN_PAYMENTS_CREDIT_CARD_PAYMENT",
+                                                 "CREDIT_CARD_PAYMENT"]), False)
+
+
+def unresolved(t=Transaction, a=TransactionAnnotation):
+    return (a.payment_kind.is_(None) & card_signal(t)
+            & ~func.coalesce(a.refund_status.in_(["confirmed", "likely"]), False))
+
+
+def held_payment():
+    return unresolved() | (func.coalesce(TransactionAnnotation.payment_kind, "") == "own")
+
+
 def expense_amount():
     """Positive charges less confirmed/likely refunds, in the refund's posting period."""
-    return case((is_refund(), Transaction.amount), (Transaction.amount > 0, Transaction.amount), else_=0)
+    return case((held_payment(), 0), (is_refund(), Transaction.amount), (Transaction.amount > 0, Transaction.amount), else_=0)
 
 
 def income_amount():
     return case(
+        (held_payment(), 0),
         ((Transaction.amount < 0) & ~func.coalesce(is_refund(), False), -Transaction.amount),
         else_=0,
     )

@@ -150,7 +150,7 @@ def validate_pair(db: Session, canonical_id: int, duplicate_id: int) -> tuple[Tr
         )
     ).all()
     if any(
-        a.refund_status in {"confirmed", "likely"}
+        a.payment_kind or a.refund_status in {"confirmed", "likely"}
         or a.refund_match_transaction_id in {canonical.id, duplicate.id}
         for a in annotations
     ):

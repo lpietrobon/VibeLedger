@@ -32,6 +32,7 @@ class ConnectCompleteRequest(BaseModel):
 
 
 class PatchAnnotationRequest(BaseModel):
+    payment_kind: Literal["own", "external", "auto"] | None = None
     user_category: str | None = None
     merchant_name_override: str | None = None
     notes: str | None = None

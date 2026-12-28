@@ -836,6 +836,7 @@ def list_transactions(
                 "is_transfer": pair_by_txn.get(t.id, (None, False))[1] is True,
                 "is_transfer_candidate": pair_by_txn.get(t.id, (None, False))[1] is False and t.id in pair_by_txn,
                 "duplicate_status": duplicate_by_txn.get(t.id),
+                "payment_kind": a.payment_kind if a else None,
                 "refund_status": a.refund_status if a else None,
                 "refund_match_transaction_id": a.refund_match_transaction_id if a else None,
                 "refund_reason": a.refund_reason if a else None,
@@ -912,6 +913,23 @@ def _apply_annotation_payload(db: Session, tx: Transaction, payload: PatchAnnota
         annotation.notes = payload.notes or None
     if payload.reviewed is not None:
         annotation.reviewed = payload.reviewed
+    if payload.payment_kind:
+        from app.services.accounting import card_signal
+        from app.services.duplicate_corrections import active_duplicate_ids
+        if payload.payment_kind != "auto":
+            if (tx.pending or tx.id in active_duplicate_ids(db)
+                    or not db.query(Transaction).filter(Transaction.id == tx.id, card_signal()).first()
+                    or annotation.refund_status in ("likely", "confirmed")):
+                raise HTTPException(409, "Payment evidence changed. Refresh and review again.")
+            pair = db.query(TransferPair).filter(or_(TransferPair.txn_in_id == tx.id,
+                                                   TransferPair.txn_out_id == tx.id)).first()
+            if pair and pair.confirmed:
+                raise HTTPException(409, "Unpair the transfer first")
+            if pair:
+                db.delete(pair)
+        annotation.payment_kind = None if payload.payment_kind == "auto" else payload.payment_kind
+    if annotation.payment_kind and payload.refund_status == "confirmed":
+        raise HTTPException(409, "Reset payment treatment before confirming a refund")
     if payload.refund_status == "confirmed" and db.query(TransferPair).filter(
         TransferPair.confirmed.is_(True),
         or_(TransferPair.txn_in_id == tx.id, TransferPair.txn_out_id == tx.id)
