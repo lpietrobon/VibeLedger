@@ -5,6 +5,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import { Section } from "@/components/finance/Section";
 import { confirmTransfer, deleteTransfer, detectTransfers, getTransfers } from "@/lib/api/client";
 import { formatCurrency, formatDate } from "@/lib/format";
+import { useAccountScope } from "@/lib/accountScope";
 import { invalidateLedger } from "@/lib/api/cache";
 
 const basePath = import.meta.env.BASE_URL.replace(/\/+$/, "");
@@ -15,8 +16,12 @@ function txHref(id: number) {
 
 export default function TransfersPage() {
   const queryClient = useQueryClient();
-  const [offset, setOffset] = useState(0);
-  const transfers = useQuery({ queryKey: ["transfers", offset], queryFn: () => getTransfers(offset) });
+  const [accountIds] = useAccountScope();
+  const scope = JSON.stringify(accountIds);
+  const [pagination, setPage] = useState({scope, offset: 0});
+  const offset = pagination.scope === scope ? pagination.offset : 0;
+  const setOffset = (value: number) => setPage({scope, offset: value});
+  const transfers = useQuery({ queryKey: ["transfers", offset, accountIds], queryFn: () => getTransfers(offset, accountIds) });
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const items = transfers.data?.items ?? [];
   const pending = transfers.data?.pending ?? 0;
@@ -47,7 +52,7 @@ export default function TransfersPage() {
         <div>
           <h1 className="text-xl font-semibold tracking-tight">Transfer Detection</h1>
           <p className="text-sm text-muted-foreground">
-            {transfers.data ? `${pending} pending · ${items.length} candidates` : "Loading..."}
+            {transfers.data ? `${pending} pending · ${transfers.data.total} pairs` : "Loading..."}
           </p>
         </div>
         <button

@@ -590,9 +590,9 @@ def _apply_search_query(query, parsed):
         from app.services.accounting import unresolved
         query = posted_activity(query).filter(unresolved())
     if "needs-review" in parsed.flags:
-        from app.services.accounting import unresolved
+        from app.services.accounting import unresolved, weak_payment
         query = posted_activity(query).filter(or_(
-            unresolved(), TransactionAnnotation.refund_status == "likely",
+            unresolved(), weak_payment(), TransactionAnnotation.refund_status == "likely",
             Transaction.id.in_(select(TransferPair.txn_out_id).where(TransferPair.confirmed.is_(False))),
             Transaction.id.in_(select(TransferPair.txn_in_id).where(TransferPair.confirmed.is_(False)))))
     if "unreviewed" in parsed.flags:
@@ -943,11 +943,13 @@ def _apply_annotation_payload(db: Session, tx: Transaction, payload: PatchAnnota
     if payload.reviewed is not None:
         annotation.reviewed = payload.reviewed
     if payload.payment_kind:
-        from app.services.accounting import card_signal
+        from app.services.accounting import card_signal, weak_payment
         from app.services.duplicate_corrections import active_duplicate_ids
         if payload.payment_kind != "auto":
             if (tx.pending or tx.id in active_duplicate_ids(db)
-                    or not db.query(Transaction).filter(Transaction.id == tx.id, card_signal()).first()
+                    or not db.query(Transaction).outerjoin(
+                        TransactionAnnotation, TransactionAnnotation.transaction_id == Transaction.id
+                    ).filter(Transaction.id == tx.id, card_signal() | weak_payment()).first()
                     or annotation.refund_status in ("likely", "confirmed")):
                 raise HTTPException(409, "Payment evidence changed. Refresh and review again.")
             pair = db.query(TransferPair).filter(or_(TransferPair.txn_in_id == tx.id,

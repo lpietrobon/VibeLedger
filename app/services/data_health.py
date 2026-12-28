@@ -77,6 +77,18 @@ def health(db):
         if a.current_balance is None or a.id not in pulls or pulls[a.id] < cutoff:
             add("Recent balance snapshots", f"{a.nickname or a.name} · missing or stale balance", link="/accounts")
     finish("Recent balance snapshots", len(accounts), fresh)
+    # A repeated institution + mask is a hint only. Never merge accounts.
+    groups = defaultdict(list)
+    institutions = {i.id: i.institution_id for i in items}
+    for a in accounts:
+        if a.mask and institutions.get(a.item_id):
+            groups[institutions[a.item_id], a.type, a.mask].append(a)
+    for (_, _, mask), group in groups.items():
+        if len({a.item_id for a in group}) > 1:
+            add("Linked account overlap", f"Multiple connections include an account ending {mask}. Check for duplicate history.",
+                link="/accounts")
+    finish("Linked account overlap", sum(map(len, groups.values())),
+           fresh and sum(map(len, groups.values())) == len(accounts))
     finish("Balance reconciliation · cutoffs unverified", 0)
     finish("Complete history · unverified", 0)
 
@@ -103,6 +115,11 @@ def health(db):
             add("Duplicate corrections", "Inconsistent correction", [k for k in ids if k], "error", link="/transactions")
     finish("Duplicate corrections", len(corrections))
 
+    from app.services.accounting import posted_activity, weak_payment
+    from app.models.models import TransactionAnnotation
+    weak = {k for k, in posted_activity(db.query(Transaction.id).outerjoin(
+        TransactionAnnotation, TransactionAnnotation.transaction_id == Transaction.id
+    )).filter(weak_payment())}
     held = defaultdict(list)
     evidence = {}
     count = 0
@@ -113,7 +130,7 @@ def health(db):
     """)).mappings():
         k = row["id"]
         amount = Decimal(str(row["amount"]))
-        if row["payment_signal"] or row["payment_kind"] or k in paired or row["refund_status"] == "likely":
+        if k in weak or row["payment_signal"] or row["payment_kind"] or k in paired or row["refund_status"] == "likely":
             evidence[k] = dict(date=row["date"], account=row["account_nickname"] or row["account_name"],
                                name=row["name"], amount=amount, currency=row["currency"],
                                spend=row["expense_amount"], income=row["income_amount"])
@@ -133,6 +150,8 @@ def health(db):
             add("Posted contributions", "Posting does not reconcile to recorded amount", [k], "error")
         if row["refund_status"] == "likely":
             add("Likely refunds", "Likely refund · reduces spending", [k])
+        if k in weak:
+            add("Card payments", "Possible card payment · currently counted", [k], payment=k)
         if row["payment_signal"]:
             held[amount].append(k)
         if row["payment_kind"]:

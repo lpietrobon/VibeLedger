@@ -386,3 +386,30 @@ def test_revision_blocks_stale_actions_and_survives_migration():
         b.db.rollback()
         assert decide(current).is_success
         assert b.totals() == (38, 0)
+
+
+def test_weak_hint_keeps_money_in_totals_until_explicit_decision():
+    with book() as b:
+        tx = b.add("Credit card payment", "bank", 81, "11-01")
+        b.add("Fee", "bank", 1, "11-01")
+        b.refresh()
+        path = f"/transactions/{tx.id}/annotation"
+        assert b.client.patch(path, json={"reviewed": True}).is_success
+        assert b.get("/transactions", q="is:needs-review")["total"] == 1
+        assert b.get("/transactions", q="is:card-payment-review")["total"] == 0
+        assert b.totals() == (82, 0)
+        assert any(i.get("payment") == tx.id for i in b.get("/analytics/data-health")["issues"])
+        assert b.client.patch(path, json={"payment_kind": "own"}).is_success
+        assert b.totals() == (1, 0)
+        assert b.get("/transactions", q="is:needs-review")["total"] == 0
+
+
+def test_one_leg_external_and_payment_reversal_are_not_matched_on_same_account():
+    with book() as b:
+        out = b.add("Autopay", "bank", 30, "11-02", CARD)
+        b.add("Reversal", "bank", -30, "11-03", CARD)
+        b.refresh()
+        assert b.get("/transactions", q="is:card-payment-review")["total"] == 1
+        assert b.db.query(TransferPair).count() == 0
+        assert b.client.patch(f"/transactions/{out.id}/annotation", json={"payment_kind": "external"}).is_success
+        assert b.totals()[0] == 30

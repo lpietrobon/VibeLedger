@@ -169,6 +169,16 @@ def card_signal(t=Transaction):
                                                  "CREDIT_CARD_PAYMENT"]), False)
 
 
+def weak_payment(t=Transaction, a=TransactionAnnotation):
+    """Hints can open a review but cannot silently exclude an expense."""
+    description = func.upper(func.coalesce(t.name, ""))
+    label = func.upper(func.coalesce(a.user_category, a.rule_category, ""))
+    hints = ((label == "FINANCE/CREDIT_CARD_PAYMENT") | description.contains("CREDIT CARD PAYMENT")
+             | description.contains("CARD AUTOPAY") | description.contains("CREDIT CRD AUTOPAY"))
+    return (hints & ~card_signal(t) & a.payment_kind.is_(None)
+            & ~func.coalesce(a.refund_status.in_(["confirmed", "likely"]), False))
+
+
 def unresolved(t=Transaction, a=TransactionAnnotation):
     return (a.payment_kind.is_(None) & card_signal(t)
             & ~func.coalesce((t.amount < 0) & a.refund_status.in_(["confirmed", "likely"]), False))

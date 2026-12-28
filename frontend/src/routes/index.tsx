@@ -138,7 +138,7 @@ export default function OverviewPage() {
       ) : s ? (
         <p className="mt-2 text-xs text-muted-foreground">
           {s.reporting.comparisonQualification}
-          {s.needsAttention.transferPairsPending > 0 ? " Possible transfers remain counted until reviewed." : ""}
+          {s.needsAttention.transferPairsPending > 0 ? " Check possible transfers in Data Health." : ""}
         </p>
       ) : null}
 
