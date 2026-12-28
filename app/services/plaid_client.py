@@ -1,5 +1,6 @@
 from datetime import date
 import hashlib
+import json
 from typing import Any
 
 from app.core.config import settings
@@ -161,13 +162,28 @@ class PlaidClient:
         all_modified: list[dict[str, Any]] = []
         all_removed: list[dict[str, Any]] = []
         next_cursor = cursor
+        restarts = 0
 
         while True:
             if next_cursor is None:
                 request = TransactionsSyncRequest(access_token=access_token)
             else:
                 request = TransactionsSyncRequest(access_token=access_token, cursor=next_cursor)
-            response = self._client.transactions_sync(request)
+            try:
+                response = self._client.transactions_sync(request)
+            except Exception as exc:
+                try:
+                    code = json.loads(getattr(exc, "body", "")).get("error_code")
+                except (TypeError, ValueError, AttributeError):
+                    code = None
+                if code != "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION" or restarts >= 2:
+                    raise
+                restarts += 1
+                next_cursor = cursor
+                all_added.clear()
+                all_modified.clear()
+                all_removed.clear()
+                continue
 
             all_added.extend([self._normalize_txn(t) for t in response.get("added", [])])
             all_modified.extend([self._normalize_txn(t) for t in response.get("modified", [])])

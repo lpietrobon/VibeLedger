@@ -371,11 +371,18 @@ def remove_item(item_id: int, db: Session = Depends(get_db)):
     if not item:
         raise HTTPException(status_code=404, detail="item not found")
 
-    try:
-        access_token = decrypt_token(item.access_token_encrypted)
-        PlaidClient().remove_item(access_token)
-    except Exception:
-        raise HTTPException(502, "Could not verify unlink. Local history retained.") from None
+    if item.status != "remote_removed":
+        item.status = "unlink_pending"
+        db.commit()
+        try:
+            access_token = decrypt_token(item.access_token_encrypted)
+            PlaidClient().remove_item(access_token)
+        except Exception:
+            raise HTTPException(502, "Could not verify unlink. Local history retained.") from None
+        # Keep remote success durable even if the local cleanup rolls back.
+        item.status = "remote_removed"
+        item.access_token_encrypted = ""
+        db.commit()
 
     account_ids = [a.id for a in db.query(Account.id).filter(Account.item_id == item_id)]
     txn_ids = [t.id for t in db.query(Transaction.id).filter(Transaction.item_id == item_id)]

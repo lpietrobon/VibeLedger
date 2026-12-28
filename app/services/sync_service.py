@@ -64,6 +64,9 @@ class SyncService:
         if not item:
             raise ValueError("item not found")
 
+        if item.status in ("unlink_pending", "remote_removed"):
+            raise ValueError("Item removal pending")
+
         # Recover stale runs (stuck > 30 minutes)
         stale_cutoff = utcnow() - timedelta(minutes=30)
         stale_runs = (

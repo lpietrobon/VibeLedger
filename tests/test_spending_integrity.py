@@ -318,3 +318,48 @@ def test_refund_direction_and_retracted_code():
                  name="Payroll", date="2026-11-02")]})
         b.refresh()
         assert b.totals() == (0, 100)
+
+
+def test_unlink_resumes_after_local_failure(monkeypatch):
+    from app.services.sync_service import SyncService
+    import pytest
+    with book() as b:
+        b.purchases()
+        b.refresh()
+        item = b.item.id
+        calls = []
+        monkeypatch.setattr(routes, "decrypt_token", lambda token: "mock")
+        monkeypatch.setattr(routes.PlaidClient, "remove_item", lambda self, token: calls.append(token))
+        def fail(*args):
+            raise RuntimeError("local cleanup")
+        with monkeypatch.context() as m:
+            m.setattr(routes, "mark_invalidated", fail)
+            with pytest.raises(RuntimeError):
+                routes.remove_item(item, b.db)
+        b.db.rollback()
+        assert b.item.status == "remote_removed"
+        with pytest.raises(ValueError, match="removal pending"):
+            SyncService(client=object()).sync_item(b.db, item)
+        assert b.totals() == (30, 0)
+        assert routes.remove_item(item, b.db)["status"] == "removed"
+        assert calls == ["mock"]
+
+
+def test_mutating_pages_restart_at_initial_cursor():
+    from app.services.plaid_client import PlaidClient
+    client = PlaidClient.__new__(PlaidClient)
+    client._mock = False
+    seen = []
+    class Provider:
+        def transactions_sync(self, request):
+            seen.append(request.cursor)
+            if len(seen) == 2:
+                exc = RuntimeError()
+                exc.body = '{"error_code":"TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION"}'
+                raise exc
+            return {"removed": [{"transaction_id": str(len(seen))}],
+                    "next_cursor": "partial", "has_more": len(seen) == 1}
+    client._client = Provider()
+    result = client.sync_transactions("mock", "initial")
+    assert seen == ["initial", "partial", "initial"]
+    assert result["removed"] == [{"transaction_id": "3"}]

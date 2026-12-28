@@ -7,7 +7,7 @@ from sqlalchemy import func, text
 
 from app.core.time import utcnow
 from app.models.models import (Account, AccountBalanceSnapshot, DuplicateCorrection,
-                               Item, SyncState, Transaction, TransferPair)
+                               Item, SyncRun, SyncState, Transaction, TransferPair)
 from app.services.transfer_detector import _rejected_pairs, validate_pair
 
 
@@ -46,7 +46,18 @@ def health(db):
         checks.append(dict(group=group, status=status, checked=checked, count=len(found)))
 
     items = db.query(Item).filter(Item.status == "active").all()
+    incomplete = db.query(Item).filter(Item.status.in_(["unlink_pending", "remote_removed"])).all()
+    for item in incomplete:
+        reason = "Remote removal unverified" if item.status == "unlink_pending" else "Local cleanup incomplete"
+        add("Connection removal", f"{item.institution_name or 'Connection'} · {reason}", retry=item.id)
+    finish("Connection removal", len(incomplete) + len(items))
+    historical = 0
     for item in items:
+        run = db.query(SyncRun).filter_by(item_id=item.id, is_historical=True).order_by(SyncRun.id.desc()).first()
+        if run:
+            historical += 1
+            if run.status != "success":
+                add("Historical imports", f"{item.institution_name or 'Connection'} · {run.status}", link="/accounts")
         state = db.get(SyncState, item.id)
         last = state and state.last_success_at
         if not last or last < cutoff or state.last_error_code or state.consecutive_failures:
@@ -55,6 +66,7 @@ def health(db):
                 reason = "Sync failed. " + reason
             add("Sync within 48 hours", f"{item.institution_name or 'Connection'} · {reason}", link="/accounts")
     fresh = bool(items) and not issues
+    finish("Historical imports", historical, historical == len(items))
     finish("Sync within 48 hours", len(items))
     pulls = dict(db.query(AccountBalanceSnapshot.account_id, func.max(AccountBalanceSnapshot.pulled_at))
                  .filter(AccountBalanceSnapshot.current_balance.isnot(None))

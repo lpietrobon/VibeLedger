@@ -97,12 +97,15 @@ export default function TransactionsPage() {
     .filter(Boolean)
     .join(" ");
 
+  const scope = JSON.stringify([accountIds, transactionId, serverQuery, category, startDate, endDate, sort, order]);
+  const [pagination, setPagination] = useState({scope, offset: 0});
+  const offset = pagination.scope === scope ? pagination.offset : 0;
   const validDateRange = validateRange(dateRange, dateRange.preset === "all");
   const tx = useQuery({
     enabled: validDateRange,
-    queryKey: ["all-tx", accountIds, transactionId, serverQuery, category, startDate, endDate, limit, sort, order],
+    queryKey: ["all-tx", accountIds, transactionId, serverQuery, category, startDate, endDate, limit, sort, order, offset],
     queryFn: () => getTransactions({
-      ...(transactionId ? {transactionId} : accountIds ? {accountIds} : {}), query: serverQuery, category, startDate, endDate, limit,
+      ...(transactionId ? {transactionId} : accountIds ? {accountIds} : {}), query: serverQuery, category, startDate, endDate, limit, ...(offset ? {offset} : {}),
       sort: sort === "amount" ? "amount" : "date",
       order: order === "asc" ? "asc" : "desc",
     }),
@@ -249,6 +252,9 @@ export default function TransactionsPage() {
       <div className="mb-2 flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
           <h1 className="font-semibold tracking-tight sm:text-xl">Transactions</h1>
+          {offset > 0 && <button className="text-xs underline" onClick={() => setPagination({scope, offset: offset - limit})}>Previous</button>}
+          {offset + limit < (tx.data?.total ?? 0) && <button className="text-xs underline"
+            onClick={() => setPagination({scope, offset: offset + limit})}>Next</button>}
           <span className="text-xs text-muted-foreground" aria-live="polite">
             {tx.data
               ? `${items.length.toLocaleString()}${tx.data.total > items.length ? ` of ${tx.data.total.toLocaleString()}` : ""} shown`

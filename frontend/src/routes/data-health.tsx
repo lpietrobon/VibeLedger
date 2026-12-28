@@ -15,7 +15,7 @@ type Check = { group: string; status: keyof typeof states; checked: number; coun
 type Evidence = { id: number; date?: string; account: string; name: string; amount: number;
   currency?: string; spend: number; income: number };
 type Issue = { group: string; title: string; records: Evidence[]; payment?: number;
-  match?: number; pair?: number; link?: string; undo?: number; severity: string };
+  retry?: number; match?: number; pair?: number; link?: string; undo?: number; severity: string };
 type Report = { checks: Check[]; issues: Issue[]; decisions: Issue[]; checked_at: string };
 const action = "rounded-md border bg-background px-3 py-2 text-xs font-medium hover:bg-secondary disabled:opacity-50";
 const send = (path: string, method: string, body: object) =>
@@ -79,6 +79,11 @@ export default function DataHealthPage() {
                 {r.amount > 0 ? " outgoing" : " incoming"} · Spend {r.spend.toFixed(2)} · Income {r.income.toFixed(2)}</span>
               </> : "Inspect transaction " + r.id}</a>)}
             <fieldset disabled={busy} className="flex flex-wrap gap-2">
+              {i.retry && <button className={action} onClick={() => {
+                if (window.confirm("Retry removal? This deletes the connection and its local history.")) {
+                  update.mutate(() => send(`/items/${i.retry}/remove`, "POST", {}));
+                }
+              }}>Retry removal</button>}
               {i.link && <a className={action} href={base + i.link}>Inspect details</a>}
               {pair && <>
                 <button className={action} onClick={() => update.mutate(() => confirmTransfer(pair))}>Confirm transfer</button>
