@@ -108,3 +108,15 @@ Deployment is complete only when both services are active and the doctor
 passes. Restarting only the frontend can leave React and FastAPI on incompatible
 revisions; changing `APP_BASE_URL` without checking Tailscale Serve can generate
 unreachable Plaid links.
+
+### Daily investment collection
+
+The optional daily timer invokes `scripts/daily_sync.py`, which calls `/sync/all`
+and then `/investments/daily-sync`. The latter selects distinct active items
+with investment accounts and captures one valuation per account per UTC day,
+alongside a 30-day activity refresh. It requires `INVESTMENT_SYNC_ENABLED=true`;
+the script exits nonzero when disabled or if either collection fails. A success
+means the provider returned data, not that its balance is a live quote. The
+service timeout allows both API calls to complete. Install the daily service
+and timer templates with the deployment's host-specific paths. The flag remains
+default-off until the investment release gate and live-provider verification pass.

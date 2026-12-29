@@ -98,7 +98,7 @@ export default function TransactionsPage() {
     enabled: validDateRange,
     queryKey: ["all-tx", accountIds, transactionId, serverQuery, category, startDate, endDate, limit, sort, order, offset],
     queryFn: () => getTransactions({
-      ...(transactionId ? {transactionId} : accountIds ? {accountIds} : {}), query: serverQuery, category, startDate, endDate, limit, ...(offset ? {offset} : {}),
+      ...(transactionId ? {transactionId} : accountIds ? {accountIds} : {}), query: serverQuery, category, startDate, endDate, limit, offset,
       sort: sort === "amount" ? "amount" : "date",
       order: order === "asc" ? "asc" : "desc",
     }),

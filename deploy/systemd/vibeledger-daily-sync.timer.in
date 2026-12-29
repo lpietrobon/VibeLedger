@@ -1,0 +1,10 @@
+[Unit]
+Description=Run VibeLedger data collection daily at 2:30 AM Pacific
+
+[Timer]
+OnCalendar=*-*-* 02:30:00 America/Los_Angeles
+Persistent=true
+Unit=vibeledger-daily-sync.service
+
+[Install]
+WantedBy=timers.target

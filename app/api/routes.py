@@ -2599,3 +2599,39 @@ def investments_sync(item_id: int, start_date: date, end_date: date, db: Session
         return InvestmentSyncService().sync_item(db, item_id, start_date, end_date)
     except Exception:
         raise HTTPException(status_code=502, detail="Investment sync failed; last-good data preserved") from None
+
+
+@router.post("/investments/daily-sync")
+def investments_daily_sync(db: Session = Depends(get_db)):
+    """Collect one observation per active investment item; preserve failures per item."""
+    if not settings.investment_sync_enabled:
+        return {"status": "disabled", "results": []}
+    from app.services.investment_sync import InvestmentSyncService
+    from app.models.models import InvestmentValuation
+    item_ids = [row[0] for row in (db.query(Item.id).join(Account, Account.item_id == Item.id)
+                .filter(Item.status == "active", func.lower(Account.type).in_(["investment", "brokerage"]))
+                .distinct().order_by(Item.id).all())]
+    if not item_ids:
+        return {"status": "no_items", "results": []}
+    today = utcnow().date()
+    start = today - timedelta(days=29)
+    service = InvestmentSyncService()
+    results = []
+    for item_id in item_ids:
+        try:
+            attempted_at = utcnow()
+            expected_ids = {row[0] for row in db.query(Account.id).filter(
+                Account.item_id == item_id, func.lower(Account.type).in_(["investment", "brokerage"])
+            ).all()}
+            service.sync_item(db, item_id, start, today)
+            observed_ids = {row[0] for row in db.query(InvestmentValuation.account_id).filter(
+                InvestmentValuation.account_id.in_(expected_ids), InvestmentValuation.as_of_date == today,
+                InvestmentValuation.observed_at >= attempted_at, InvestmentValuation.value.is_not(None)
+            ).all()}
+            results.append({"item_id": item_id, "status": "success" if expected_ids == observed_ids else "incomplete",
+                            "expected_accounts": len(expected_ids), "valued_accounts": len(observed_ids)})
+        except Exception:
+            logger.error("Daily investment sync failed for item %d", item_id)
+            results.append({"item_id": item_id, "status": "error"})
+    return {"status": "error" if any(r["status"] != "success" for r in results) else "success",
+            "results": results}

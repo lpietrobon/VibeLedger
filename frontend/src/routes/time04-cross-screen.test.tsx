@@ -98,7 +98,13 @@ for (const page of pages) {
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
   window.history.replaceState({}, "", `${base}${page.path}`); await mount(page.Component);
   const button = host.querySelector(`button[aria-label="${label} period"]`) as HTMLButtonElement;
-  expect(button).not.toBeNull(); act(() => button.click()); await settle();
+  if (button) { act(() => button.click()); } else {
+   const selector = host.querySelector('select[aria-label="Date range"]') as HTMLSelectElement;
+   expect(selector).not.toBeNull();
+   const presets: Record<string, string> = {Month: "current-month", Year: "current-year", "30D": "last-30", "1Y": "last-365"};
+   act(() => { selector.value = presets[label]; selector.dispatchEvent(new Event("change", {bubbles: true})); });
+  }
+  await settle();
   expect(params(page.request)).toMatchObject({ startDate, endDate });
   expect((host.querySelector('input[aria-label="From date"]') as HTMLInputElement).value).toBe(startDate);
   expect((host.querySelector('input[aria-label="To date"]') as HTMLInputElement).value).toBe(endDate);
