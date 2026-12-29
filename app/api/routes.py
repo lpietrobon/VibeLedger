@@ -10,7 +10,7 @@ import os
 import subprocess
 import time
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import Request, Response, APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import HTMLResponse
 from sqlalchemy import case, func, or_, select, text
 from sqlalchemy.orm import Session
@@ -180,9 +180,17 @@ def _run_connect_tunnel(action: str) -> None:
         logger.warning("connect tunnel %s failed: %s", action, e)
 
 
-def get_db():
+def get_db(request: Request, response: Response):
     db = SessionLocal()
     try:
+        path = request.scope["route"].path
+        if request.method == "GET" and path != "/health" and not path.startswith("/connect/"):
+            # sqlite3 legacy transaction mode does not start a transaction on
+            # SELECT. Pin all queries in this response to the same snapshot.
+            db.connection().exec_driver_sql("BEGIN")
+            version = db.scalar(text("SELECT version FROM ledger_revision WHERE id=1"))
+            response.headers["X-Ledger-Revision"] = str(version)
+            response.headers["Cache-Control"] = "private, no-store"
         yield db
     finally:
         db.close()
@@ -197,6 +205,11 @@ def current_review(db: Session = Depends(get_db), x_ledger_revision: int | None 
     ), {"version": x_ledger_revision})
     if not matched.rowcount:
         raise HTTPException(409, "Ledger changed. Refresh before deciding.")
+
+
+@router.get("/ledger/revision")
+def ledger_revision(db: Session = Depends(get_db)):
+    return {"revision": db.scalar(text("SELECT version FROM ledger_revision WHERE id=1"))}
 
 
 @router.get("/health")

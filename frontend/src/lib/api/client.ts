@@ -23,6 +23,7 @@ import type {
   DuplicateCorrection,
   DuplicateCorrectionsResponse,
 } from "./types";
+import { checkResponse } from "./revision";
 import { CATEGORY_COLORS } from "./theme";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "/vibeledger/api";
@@ -54,7 +55,12 @@ export const jsonFetch = async <T>(
     }
     throw new Error(detail);
   }
-  return response.json() as Promise<T>;
+  const data = await response.json() as T;
+  // Validate after parsing so a slow body cannot overwrite a newer response.
+  if ((!init?.method || init.method === "GET") && !path.startsWith("/connect/")) {
+    checkResponse(response);
+  }
+  return data;
 };
 
 const jsonBody = (method: string, body: unknown): RequestInit => ({
