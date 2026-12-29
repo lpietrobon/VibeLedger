@@ -444,3 +444,20 @@ def test_delayed_match_requires_uniqueness_on_both_sides():
                 b.add("other in", side, -30, "11-10", CARD)
             b.refresh()
             assert not any(i.get("match") for i in b.get("/analytics/data-health")["issues"])
+
+
+def test_route_reuse_requires_consent_and_the_same_directed_accounts():
+    for remember in (False, True):
+        with book() as b:
+            def movement(key, destination, day):
+                debit = b.add(key + "-out", "bank", 42, day, name="Savings sweep")
+                credit = b.add(key + "-in", destination, -42, day, name="Sweep received")
+                return debit.id, credit.id
+
+            transfers.manual_pair(b.db, *movement("first", "other", "10-01"), remember=remember)
+            same, _ = movement("same", "other", "11-01")
+            different, _ = movement("different", "card", "11-20")
+            b.refresh()
+            pairs = {p.txn_out_id: p for p in b.db.query(TransferPair)}
+            assert pairs[same].confirmed is remember
+            assert not pairs[different].confirmed

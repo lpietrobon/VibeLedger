@@ -3,7 +3,7 @@ import json
 import logging
 from datetime import date, timedelta
 
-from sqlalchemy import or_
+from sqlalchemy import inspect, or_
 from sqlalchemy.orm import Session
 
 from app.core.time import utcnow
@@ -21,8 +21,9 @@ from app.models.models import (
     TransferPair,
 )
 from app.services.balance_reconciliation import observe
+from app.services.data_health import check_membership
 from app.services.plaid_client import PlaidClient
-from app.services.refund_detector import classify_refunds
+from app.services.refund_detector import _plaid_refund_code, classify_refunds
 from app.services.duplicate_corrections import (
     mark_invalidated,
     payload_currency,
@@ -30,7 +31,7 @@ from app.services.duplicate_corrections import (
     transaction_currency,
 )
 from app.services.security import decrypt_token
-from app.services.transfer_detector import clear_auto_pairs, detect_candidates
+from app.services.transfer_detector import _provider_detail, clear_auto_pairs, detect_candidates
 from app.services.txn_fingerprint import compute_txn_hash
 
 logger = logging.getLogger(__name__)
@@ -51,8 +52,6 @@ def finalize_import(db: Session) -> None:
     detect_candidates(db, commit=False)
     db.flush()
     # Unit-test databases created without startup patches have no reporting view.
-    from sqlalchemy import inspect
-    from app.services.data_health import check_membership
     if "effective_transactions" in inspect(db.connection()).get_view_names() and check_membership(db):
         raise ValueError("Invalid transfer membership or contribution")
 
@@ -334,8 +333,6 @@ class SyncService:
                 old_account = db.get(Account, existing.account_id)
                 old_currency = transaction_currency(existing, old_account) if old_account else None
                 new_currency = payload_currency(values["raw_json"], account)
-                from app.services.transfer_detector import _provider_detail
-                from app.services.refund_detector import _plaid_refund_code
                 incoming = Transaction(raw_json=values["raw_json"])
                 if _provider_detail(existing) != _provider_detail(incoming) or existing.name != values["name"]:
                     db.query(TransactionAnnotation).filter_by(transaction_id=existing.id).update(

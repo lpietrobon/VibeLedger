@@ -57,6 +57,7 @@ from app.services.sync_service import SyncInProgressError, SyncService
 from app.services.connect_service import ConnectService
 from app.services import transfer_detector
 from app.services.accounting import (
+    card_signal,
     comparison_bounds,
     comparison_reporting,
     currency_reporting,
@@ -66,8 +67,11 @@ from app.services.accounting import (
     is_refund,
     posted_activity,
     reporting_scope,
+    unresolved,
+    weak_payment,
 )
 from app.services.duplicate_corrections import (
+    active_duplicate_ids,
     create_correction,
     mark_invalidated,
     response as duplicate_response,
@@ -604,10 +608,8 @@ def _apply_search_query(query, parsed):
         query = query.filter(Transaction.date <= parsed.date_to)
 
     if "card-payment-review" in parsed.flags:
-        from app.services.accounting import unresolved
         query = posted_activity(query).filter(unresolved())
     if "needs-review" in parsed.flags:
-        from app.services.accounting import unresolved, weak_payment
         query = posted_activity(query).filter(or_(
             unresolved(), weak_payment(), TransactionAnnotation.refund_status == "likely",
             Transaction.id.in_(select(TransferPair.txn_out_id).where(TransferPair.confirmed.is_(False))),
@@ -854,7 +856,6 @@ def list_transactions(
             duplicate_by_txn[canonical_id] = "canonical"
             duplicate_by_txn[duplicate_id] = "duplicate"
 
-    from app.services.accounting import unresolved
     held_ids = {k for k, in posted_activity(db.query(Transaction.id).outerjoin(
         TransactionAnnotation, TransactionAnnotation.transaction_id == Transaction.id
     )).filter(Transaction.id.in_(page_ids), unresolved())}
@@ -960,8 +961,6 @@ def _apply_annotation_payload(db: Session, tx: Transaction, payload: PatchAnnota
     if payload.reviewed is not None:
         annotation.reviewed = payload.reviewed
     if payload.payment_kind:
-        from app.services.accounting import card_signal, weak_payment
-        from app.services.duplicate_corrections import active_duplicate_ids
         if payload.payment_kind != "auto":
             if (tx.pending or tx.id in active_duplicate_ids(db)
                     or not db.query(Transaction).outerjoin(

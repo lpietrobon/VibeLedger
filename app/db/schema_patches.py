@@ -223,16 +223,15 @@ def apply_patches(engine: Engine) -> None:
     # Plaid->friendly category CASE is generated from the shared PLAID_FRIENDLY_MAP
     # (app/services/category_resolver.py) so the view and the API agree.
     from app.services.category_resolver import PLAID_DETAILED_FRIENDLY_MAP, PLAID_FRIENDLY_MAP
-    from app.services.accounting import currency_expression, unresolved
-    from app.models.models import TransactionAnnotation
-    from app.models.models import Account, Transaction
+    from app.services.accounting import currency_expression, unresolved, weak_payment
+    from app.models.models import Account, Transaction, TransactionAnnotation
 
-    unresolved_sql = str(unresolved(
-        Transaction.__table__.alias("t").c, TransactionAnnotation.__table__.alias("ta").c
-    ).compile(dialect=engine.dialect, compile_kwargs={"literal_binds": True}))
-    currency_sql = str(currency_expression(
-        Transaction.__table__.alias("t").c, Account.__table__.alias("a").c
-    ).compile(dialect=engine.dialect, compile_kwargs={"literal_binds": True}))
+    def sql(expression):
+        return str(expression.compile(dialect=engine.dialect, compile_kwargs={"literal_binds": True}))
+
+    t = Transaction.__table__.alias("t").c
+    ta = TransactionAnnotation.__table__.alias("ta").c
+    currency_sql = sql(currency_expression(t, Account.__table__.alias("a").c))
 
     friendly_when = "".join(
         f"WHEN '{plaid}' THEN '{friendly}' " for plaid, friendly in PLAID_FRIENDLY_MAP.items()
@@ -277,7 +276,8 @@ def apply_patches(engine: Engine) -> None:
                     AS effective_account_name,
                 COALESCE(ta.is_transfer_override, 0) AS is_transfer_override,
                 ta.refund_status, ta.payment_kind,
-                CASE WHEN {unresolved_sql} THEN 1 ELSE 0 END AS payment_signal,
+                CASE WHEN {sql(unresolved(t, ta))} THEN 1 ELSE 0 END AS payment_signal,
+                CASE WHEN {sql(weak_payment(t, ta))} THEN 1 ELSE 0 END AS payment_hint,
                 ta.refund_match_transaction_id,
                 ta.refund_reason,
                 CASE WHEN t.amount < 0 AND ta.refund_status IN ('confirmed', 'likely') THEN 1 ELSE 0 END

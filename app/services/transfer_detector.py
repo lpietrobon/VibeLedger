@@ -1,35 +1,19 @@
-"""Detection of internal transfers — money moving between two covered accounts.
+"""Pair posted outflows (positive) with inflows (negative) on linked accounts.
 
-A transfer is *defined* as a matched pair of transactions across two accounts
-linked in this app. If a movement has no counterparty in scope it is simply not
-a transfer here: paying a credit card from an unlinked checking account leaves a
-single unpaired transaction, and that is the correct outcome, not a one-sided
-"transfer".
-
-The point of pairing is to stop the same money being counted as both income and
-expense. Analytics exclude paired transactions for exactly that reason, so a
-wrong pair silently distorts the numbers — the matching rules below are
-deliberately conservative and refuse to guess.
-
-Matching rule (all required):
-  * equal absolute amount, opposite signs
-  * two different covered accounts
-  * the outflow lands on or before the inflow, within `window_days`
-  * both account currencies are known and equal
-  * each side has exactly one closest candidate — ties are left unpaired for
-    manual review
-
-Plaid sign convention: positive = money leaving the account.
+Detection requires mutually closest candidates. Delayed manual suggestions
+require a single eligible partner on each side. Only confirmation changes totals.
 """
 from __future__ import annotations
 
 import json
 import re
 from collections import defaultdict
-from decimal import Decimal
+from bisect import bisect_left, bisect_right
+from datetime import timedelta
+from operator import attrgetter
 
 from sqlalchemy import and_, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.models.models import (
     Account,
@@ -40,7 +24,8 @@ from app.models.models import (
     TransferPair,
 )
 from app.services.category_resolver import detailed_category
-from app.services.duplicate_corrections import active_duplicate_ids
+from app.services.duplicate_corrections import active_duplicate_ids, transaction_currency
+from app.services.refund_detector import _plaid_refund_code
 
 
 MAX_POSTING_GAP_DAYS = 14
@@ -240,74 +225,36 @@ def _approved(pair):
         return False
 
 
-def _has_confirmed_route_signature(
-    db: Session, out: Transaction, inn: Transaction, *, exclude_pair_id: int | None = None
-) -> bool:
-    """Reuse only an exact, already-confirmed two-sided route signature."""
-    if not _normalized_signature(out) or not _normalized_signature(inn):
-        return False
-    pairs = db.query(TransferPair).filter(TransferPair.confirmed == True).all()  # noqa: E712
-    for pair in pairs:
-        if pair.detected_by == "auto_confirmed" or not _approved(pair):
+def _approved_routes(db):
+    """Index opted-in routes once per detection pass. Machine decisions never train it."""
+    out, inn = aliased(Transaction), aliased(Transaction)
+    history = (db.query(TransferPair, out, inn)
+               .join(out, out.id == TransferPair.txn_out_id)
+               .join(inn, inn.id == TransferPair.txn_in_id)
+               .filter(TransferPair.confirmed.is_(True), TransferPair.detected_by != "auto_confirmed"))
+    exact, variable = set(), set()
+    for pair, debit, credit in history:
+        if not _approved(pair):
             continue
-        if exclude_pair_id is not None and pair.id == exclude_pair_id:
-            continue
-        historical_out = db.get(Transaction, pair.txn_out_id)
-        historical_in = db.get(Transaction, pair.txn_in_id)
-        if not historical_out or not historical_in:
-            continue
-        if (
-            historical_out.account_id == out.account_id
-            and historical_in.account_id == inn.account_id
-            and _normalized_signature(historical_out) == _normalized_signature(out)
-            and _normalized_signature(historical_in) == _normalized_signature(inn)
-        ):
-            return True
-    return False
+        route = (debit.account_id, credit.account_id, _normalized_signature(credit))
+        exact.add((*route, _normalized_signature(debit)))
+        if pair.detected_by == "manual":
+            variable.add((*route, _bounded_reference_signature(debit)))
+    return exact, variable
 
 
-def _confirmed_route_stable_leg_evidence(
-    db: Session, out: Transaction, inn: Transaction, *, exclude_pair_id: int | None = None
-) -> dict[str, str] | None:
-    """Return narrow historical evidence for one stable and one ref-varying leg.
-
-    PI-30 permits this only for a directed route with manual confirmation,
-    explicit structured evidence on the variable outflow leg, no structured
-    claim on the counterpart, an exactly stable counterpart description, and a
-    single bounded ``REF ####`` change on the outflow description.
-    """
-    if not _has_structured_transfer_evidence(out) or _has_structured_transfer_evidence(inn):
+def _route_evidence(routes, out, inn):
+    exact, variable = routes
+    debit, credit = _normalized_signature(out), _normalized_signature(inn)
+    if not debit or not credit:
         return None
-    variable_signature = _bounded_reference_signature(out)
-    stable_signature = _normalized_signature(inn)
-    if not variable_signature or not stable_signature:
-        return None
-
-    pairs = db.query(TransferPair).filter(TransferPair.confirmed == True).all()  # noqa: E712
-    for pair in pairs:
-        if pair.detected_by == "auto_confirmed" or not _approved(pair):
-            continue
-        if exclude_pair_id is not None and pair.id == exclude_pair_id:
-            continue
-        # Automatic decisions are reversible imported deductions, not route
-        # training data.  Only a person-confirmed history may establish this
-        # extra route-specific evidence.
-        if pair.detected_by != "manual":
-            continue
-        historical_out = db.get(Transaction, pair.txn_out_id)
-        historical_in = db.get(Transaction, pair.txn_in_id)
-        if not historical_out or not historical_in:
-            continue
-        if historical_out.account_id != out.account_id or historical_in.account_id != inn.account_id:
-            continue
-        if _normalized_signature(historical_in) != stable_signature:
-            continue
-        historical_variable_signature = _bounded_reference_signature(historical_out)
-        if historical_variable_signature != variable_signature:
-            continue
-        if _normalized_signature(historical_out) == _normalized_signature(out):
-            # The exact two-sided route rule owns identical signatures.
-            continue
+    route = (out.account_id, inn.account_id, credit)
+    if (*route, debit) in exact:
+        return {"kind": "confirmed_route_signature", "out_signature": debit, "in_signature": credit}
+    # Only a bounded REF #### may vary, and only on the structured outflow.
+    prefix = _bounded_reference_signature(out)
+    if (prefix and (*route, prefix) in variable
+            and _has_structured_transfer_evidence(out) and not _has_structured_transfer_evidence(inn)):
         return {
             "kind": "confirmed_route_stable_leg",
             "stable_leg": "in",
@@ -330,7 +277,7 @@ def _shared_reference(out, inn):
 
 
 def _auto_confirmation_evidence(
-    db: Session, out: Transaction, inn: Transaction, *, exclude_pair_id: int | None = None
+    db: Session, out: Transaction, inn: Transaction, routes
 ) -> dict[str, str] | None:
     """Return auditable high-confidence evidence, or abstain.
 
@@ -351,21 +298,7 @@ def _auto_confirmation_evidence(
             "out_provider_detail": _provider_detail(out),
             "in_provider_detail": _provider_detail(inn),
         }
-    if _has_confirmed_route_signature(db, out, inn, exclude_pair_id=exclude_pair_id):
-        return {
-            "kind": "confirmed_route_signature",
-            "out_signature": _normalized_signature(out),
-            "in_signature": _normalized_signature(inn),
-        }
-    stable_leg_evidence = _confirmed_route_stable_leg_evidence(
-        db, out, inn, exclude_pair_id=exclude_pair_id
-    )
-    if stable_leg_evidence:
-        return stable_leg_evidence
-    card_repayment_evidence = _one_sided_structured_card_repayment_evidence(db, out, inn)
-    if card_repayment_evidence:
-        return card_repayment_evidence
-    return None
+    return _route_evidence(routes, out, inn) or _one_sided_structured_card_repayment_evidence(db, out, inn)
 
 
 def _paired_ids(db: Session) -> set[int]:
@@ -454,13 +387,12 @@ def validate_pair(
     if not _active_linked_accounts(db, out, inn):
         raise ValueError("transfer pair must use active linked accounts")
 
-    ann = db.query(TransactionAnnotation).filter_by(transaction_id=inn.id).first()
-    if db.query(TransactionAnnotation).filter(
-        TransactionAnnotation.transaction_id.in_([out.id, inn.id]),
-        TransactionAnnotation.payment_kind.isnot(None)
-    ).first():
+    annotations = {a.transaction_id: a for a in db.query(TransactionAnnotation).filter(
+        TransactionAnnotation.transaction_id.in_([out.id, inn.id])
+    )}
+    if any(a.payment_kind is not None for a in annotations.values()):
         raise ValueError("Reset payment treatment before pairing")
-    from app.services.refund_detector import _plaid_refund_code
+    ann = annotations.get(inn.id)
     if (ann and ann.refund_status in ("confirmed", "likely")) or (
         _plaid_refund_code(inn) and not (ann and ann.refund_status == "not_refund")
     ):
@@ -483,7 +415,6 @@ def validate_pair(
 
     out_account = db.get(Account, out.account_id)
     in_account = db.get(Account, inn.account_id)
-    from app.services.duplicate_corrections import transaction_currency
     out_currency = transaction_currency(out, out_account) if out_account else None
     in_currency = transaction_currency(inn, in_account) if in_account else None
     if not out_currency or not in_currency:
@@ -493,79 +424,68 @@ def validate_pair(
     return out, inn
 
 
-def _sole_closest(candidates: list[tuple[int, Transaction]]) -> Transaction | None:
-    """Return the sole closest counterparty, or None when it is ambiguous."""
-    if not candidates:
-        return None
-    best_gap = min(gap for gap, _ in candidates)
-    closest = [txn for gap, txn in candidates if gap == best_gap]
-    return closest[0] if len(closest) == 1 else None
+def _eligible_pairs(db, txns, window_days):
+    """Enumerate unpaired, date-ordered transactions within the evidence window."""
+    rejected = _rejected_pairs(db)
+    credits = defaultdict(list)
+    for txn in txns:
+        if txn.amount < 0:
+            credits[-txn.amount].append(txn)
+
+    radius = timedelta(days=max(window_days, CARD_PAYMENT_REVERSE_GAP_DAYS))
+    by_date = attrgetter("date")
+    for debit in txns:
+        matches = credits.get(debit.amount)
+        if not matches:
+            continue
+        lo = bisect_left(matches, debit.date - radius, key=by_date)
+        hi = bisect_right(matches, debit.date + radius, key=by_date)
+        for credit in matches[lo:hi]:
+            if debit.account_id == credit.account_id or (debit.id, credit.id) in rejected:
+                continue
+            try:
+                yield validate_pair(db, debit, credit, max_gap_days=window_days)
+            except ValueError:
+                continue
+
+
+def _mutual_matches(db, txns, window_days, *, closest):
+    choices = defaultdict(list)
+    for debit, credit in _eligible_pairs(db, txns, window_days):
+        choices[debit.id].append(credit)
+        choices[credit.id].append(debit)
+
+    def unique(txn):
+        options = choices.get(txn.id, [])
+        if closest and len(options) > 1:
+            gap = min(abs(t.date - txn.date) for t in options)
+            options = [t for t in options if abs(t.date - txn.date) == gap]
+        return options[0] if len(options) == 1 else None
+
+    best = {t.id: unique(t) for t in txns if t.id in choices}
+    for debit in txns:
+        credit = best.get(debit.id)
+        if debit.amount > 0 and credit and best[credit.id] is debit:
+            yield debit, credit
+
+
+def delayed_matches(db, ids):
+    """A manual suggestion must remain unique across the entire allowed window."""
+    if not ids:
+        return {}
+    rows = db.query(Transaction).filter(Transaction.id.in_(ids)).order_by(Transaction.date, Transaction.id).all()
+    return {a.id: b.id for a, b in _mutual_matches(db, rows, MAX_POSTING_GAP_DAYS, closest=False)}
 
 
 def detect_candidates(db: Session, window_days: int = 3, *, commit=True) -> list[TransferPair]:
-    """Pair outflows with their counterparty inflow. Returns new TransferPairs.
-
-    Idempotent: already-paired transactions are skipped.
-    """
-    paired = _paired_ids(db)
-    rejected = _rejected_pairs(db)
-
-    # Pending rows are transient and their amounts can still change.
-    active_duplicates = active_duplicate_ids(db)
-    txns = (
-        db.query(Transaction)
-        .filter(Transaction.pending == False)  # noqa: E712
-        .order_by(Transaction.date.asc(), Transaction.id.asc())
-        .all()
-    )
-    txns = [txn for txn in txns if txn.id not in active_duplicates]
-
-    # Index inflows by absolute amount so matching is a lookup rather than a
-    # full scan per outflow (this used to be O(n^2) over the whole ledger).
-    inflows_by_amount: dict[Decimal, list[Transaction]] = defaultdict(list)
-    for t in txns:
-        if t.amount is not None and t.amount < 0:
-            inflows_by_amount[-t.amount].append(t)
-
-    candidates_by_out: dict[int, list[tuple[int, Transaction]]] = defaultdict(list)
-    candidates_by_in: dict[int, list[tuple[int, Transaction]]] = defaultdict(list)
-    for out_txn in txns:
-        if out_txn.id in paired or out_txn.amount is None or out_txn.amount <= 0:
-            continue
-        for in_txn in inflows_by_amount.get(out_txn.amount, ()):
-            if in_txn.id in paired or in_txn.account_id == out_txn.account_id:
-                continue
-            if abs((in_txn.date - out_txn.date).days) > max(window_days, CARD_PAYMENT_REVERSE_GAP_DAYS):
-                continue
-            if (out_txn.id, in_txn.id) in rejected:
-                continue  # the user already said these two are not a transfer
-            try:
-                out, inn = validate_pair(db, out_txn, in_txn, max_gap_days=window_days)
-            except ValueError:
-                continue
-            # Forward pairs have a non-negative gap; the card-payment exception
-            # can be reverse ordered, so rank all candidates by elapsed days.
-            gap = abs((inn.date - out.date).days)
-            candidates_by_out[out.id].append((gap, inn))
-            candidates_by_in[inn.id].append((gap, out))
-
-    best_in_by_out = {
-        out_id: _sole_closest(candidates)
-        for out_id, candidates in candidates_by_out.items()
-    }
-    best_out_by_in = {
-        in_id: _sole_closest(candidates)
-        for in_id, candidates in candidates_by_in.items()
-    }
-
-    created: list[TransferPair] = []
-    for out_txn in txns:
-        match = best_in_by_out.get(out_txn.id)
-        if not match or best_out_by_in.get(match.id) is not out_txn:
-            # A one-sided winner is still ambiguous: another same-size outflow
-            # may be the inbound leg's equally plausible (or closer) match.
-            continue
-        evidence = _auto_confirmation_evidence(db, out_txn, match)
+    """Suggest mutually closest pairs. Confirmation has a separate evidence threshold."""
+    excluded = _paired_ids(db) | active_duplicate_ids(db)
+    rows = db.query(Transaction).filter(Transaction.pending.is_(False)).order_by(Transaction.date, Transaction.id)
+    txns = [t for t in rows if t.id not in excluded]
+    routes = _approved_routes(db)
+    created = []
+    for out_txn, match in _mutual_matches(db, txns, window_days, closest=True):
+        evidence = _auto_confirmation_evidence(db, out_txn, match, routes)
         pair = TransferPair(
             txn_out_id=out_txn.id,
             txn_in_id=match.id,
@@ -584,6 +504,7 @@ def detect_candidates(db: Session, window_days: int = 3, *, commit=True) -> list
 
 def revalidate_auto_confirmed_pairs(db: Session) -> int:
     """Remove automatic decisions whose imported source evidence no longer holds."""
+    routes = _approved_routes(db)
     invalidated = 0
     pairs = db.query(TransferPair).filter(
         TransferPair.detected_by == "auto_confirmed", TransferPair.confirmed == True  # noqa: E712
@@ -594,8 +515,7 @@ def revalidate_auto_confirmed_pairs(db: Session) -> int:
         try:
             if not out or not inn:
                 raise ValueError("source transaction removed")
-            validate_pair(db, out, inn)
-            if not _auto_confirmation_evidence(db, out, inn, exclude_pair_id=pair.id):
+            if not _auto_confirmation_evidence(db, out, inn, routes):
                 raise ValueError("automatic evidence no longer qualifies")
         except ValueError:
             db.delete(pair)

@@ -3,7 +3,7 @@ from collections import defaultdict
 from decimal import Decimal
 
 from app.core.time import utcnow
-from app.models.models import Account, BalanceCheckpoint, SyncState, Transaction
+from app.models.models import Account, BalanceCheckpoint, Transaction
 from app.services.accounting import currency_expression, posted_activity
 
 
@@ -22,14 +22,24 @@ def posted_totals(db, accounts):
     return totals, invalid
 
 
+def sync_is_current(state, cutoff):
+    return bool(state and state.last_success_at and state.last_success_at >= cutoff
+                and not state.last_error_code and not state.consecutive_failures)
+
+
 def observe(db, item_id, observed_ids, history_complete):
     """Capture a baseline only after a whole incremental batch in its savepoint."""
     accounts = db.query(Account).filter_by(item_id=item_id).all()
+    if not history_complete:
+        db.query(BalanceCheckpoint).filter(
+            BalanceCheckpoint.account_id.in_([a.id for a in accounts])
+        ).delete(synchronize_session="fetch")
+        return
     totals, invalid = posted_totals(db, accounts)
     now = utcnow()
     for account in accounts:
         anchor = db.get(BalanceCheckpoint, account.id)
-        if (not history_complete or account.id not in observed_ids or account.id in invalid
+        if (account.id not in observed_ids or account.id in invalid
                 or account.type not in ("credit", "depository") or account.currency != "USD"
                 or account.current_balance is None):
             if anchor:
@@ -50,11 +60,11 @@ def observe(db, item_id, observed_ids, history_complete):
     db.flush()
 
 
-def balance_checks(db, accounts, cutoff):
+def balance_checks(db, accounts, cutoff, states):
     totals, invalid = posted_totals(db, accounts)
+    checkpoints = {ref.account_id: ref for ref in db.query(BalanceCheckpoint)}
     for account in accounts:
-        ref = db.get(BalanceCheckpoint, account.id)
-        state = db.get(SyncState, account.item_id)
+        ref = checkpoints.get(account.id)
         name = account.nickname or account.name
         if account.mask:
             name += f" ··{account.mask}"
@@ -65,7 +75,7 @@ def balance_checks(db, accounts, cutoff):
             reason = "Missing or unsupported currency"
         elif account.current_balance is None:
             reason = "Current balance unavailable"
-        elif not state or state.last_error_code or state.consecutive_failures or not state.last_success_at or state.last_success_at < cutoff:
+        elif not sync_is_current(states.get(account.item_id), cutoff):
             reason = "Sync failed or stale"
         elif not ref or ref.currency != account.currency or ref.account_type != account.type:
             reason = "Waiting for a completed history sync and current balance"
