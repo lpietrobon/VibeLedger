@@ -1,11 +1,21 @@
 ---
 id: 040-timeline-spike-attribution
 title: Timeline spike attribution and direct investigation
-status: planned
+status: in-progress
 owner: null
 created: 2026-10-25
 revision: 1
 ---
+
+## Main at c06270f · 2026-12-29
+
+[Daily detection and evidence contract](artifacts/SPK-01-timeline-contract.md)
+
+| Tasks | Merged behavior | Open acceptance work |
+| --- | --- | --- |
+| SPK-01–03 | Daily detector, API and regression tests | Review baseline assumptions and remaining fixture gaps. The original detector and tests landed together. |
+| SPK-04–05 | Select a day, inspect the largest entries and open Transactions | The chart markers were deliberately removed. Decide how to surface baseline, excess and bounded attribution without restoring them by accident. |
+| SPK-06 | Independent numerical audit in [PR #26](https://github.com/lpietrobon/VibeLedger/pull/26) | Verify the full interaction, accessibility and signed sums across all pages and scopes. |
 
 ## Goal
 

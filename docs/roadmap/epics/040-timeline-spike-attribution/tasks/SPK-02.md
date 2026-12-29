@@ -24,3 +24,5 @@ Suggested role: independent accounting-test author, not SPK-03 implementer. Mock
 ## Execution Log
 
 - 2026-10-25: Task specified from the accepted spending UX priorities. Not started; no failing-test baseline, production implementation, or independent verification claimed.
+
+- 2026-12-29 — [Main c06270f and test evidence](../artifacts/SPK-01-timeline-contract.md). Existing test_spk02_timeline_spikes_tdd.py and test_spike_interpretation_invariants.py cover detection. Original red-first evidence is incomplete.

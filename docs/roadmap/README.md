@@ -1,16 +1,22 @@
 # Roadmap
 
 Start with [_registry.md](_registry.md), then open the relevant epic and task.
-[Trustworthy cashflow](epics/010-trustworthy-cashflow/_epic.md) is complete. The
-planned epics are [product integrity and cleanup](epics/020-product-integrity/_epic.md),
-[inspectable aggregates](epics/030-inspectable-aggregates/_epic.md),
-[timeline spike attribution](epics/040-timeline-spike-attribution/_epic.md),
-and [shared date range semantics](epics/050-shared-date-range-semantics/_epic.md), with the
-explicit cross-epic dependencies recorded in task metadata. The two new spending
-UX epics decompose the [October 2026 priorities](spending-ux-priorities-2026-10-25.md)
-into separately assigned test-first, implementation and independent-verification
-slices. They are planned, not implemented. Read an
-epic's `spirit.md` before choosing an implementation. The
+
+## What is on main
+
+Reviewed 2026-12-29 at [c06270f](https://github.com/lpietrobon/VibeLedger/commit/c06270f3cdcfe16bc1d1b5b054d5f20cdd5215b6). This tracks merged behavior. The running server revision is unverified.
+
+| Epic | Available on main | Remaining work |
+| --- | --- | --- |
+| [010 · Trustworthy cashflow](epics/010-trustworthy-cashflow/_epic.md) | Complete under its original scope | None in this epic |
+| [020 · Product integrity](epics/020-product-integrity/_epic.md) | 29 of 30 tasks accepted | PI-12 responsive and keyboard verification |
+| [030 · Inspectable aggregates](epics/030-inspectable-aggregates/_epic.md) | Evidence contract and Insights charts | Sankey and mover drilldowns, then reconciliation |
+| [040 · Timeline spikes](epics/040-timeline-spike-attribution/_epic.md) | Daily detection, selected-day detail and transaction link | Decide how to explain excess after marker removal. Verify complete evidence and controls. |
+| [050 · Shared dates](epics/050-shared-date-range-semantics/_epic.md) | Shared date helpers and selector on four screens | Independent comparison selection and cross-screen verification |
+
+The registry tracks acceptance. Some tasks still marked `todo` have code on main because their test-first or verification prerequisites remain open. Check the implementation notes in the epic before scheduling work. The historical test sequence cannot be inferred from a passing suite.
+
+Read an epic's `spirit.md` before choosing an implementation. The
 [earlier feature backlog](../finance-intelligence-roadmap.md) is preserved and
 deferred; it is not the current execution queue.
 

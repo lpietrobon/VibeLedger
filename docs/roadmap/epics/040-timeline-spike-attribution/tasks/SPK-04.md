@@ -24,3 +24,5 @@ Suggested role: frontend TDD engineer independent of SPK-05. Use existing React/
 ## Execution Log
 
 - 2026-10-25: Task specified from the accepted spending UX priorities. Not started; no failing-test baseline, production implementation, or independent verification claimed.
+
+- 2026-12-29 — [Main c06270f and test evidence](../artifacts/SPK-01-timeline-contract.md). Selected-day UI tests exist. A frozen contract for accessible excess explanations remains open.

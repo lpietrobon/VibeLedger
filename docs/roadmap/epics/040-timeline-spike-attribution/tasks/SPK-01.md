@@ -2,10 +2,10 @@
 id: SPK-01
 epic: 040-timeline-spike-attribution
 title: Inventory time-series evidence and freeze anomaly semantics
-status: todo
+status: in-progress
 dependencies: [INSP-01]
 superseded_by: null
-assigned_agent: null
+assigned_agent: Codex
 created: 2026-10-25
 ---
 
@@ -24,3 +24,5 @@ Suggested role: accounting/product architect. Inspect `frontend/src/components/f
 ## Execution Log
 
 - 2026-10-25: Task specified from the accepted spending UX priorities. Not started; no failing-test baseline, production implementation, or independent verification claimed.
+
+- 2026-12-29 — [Main c06270f and test evidence](../artifacts/SPK-01-timeline-contract.md). Recorded current semantics and the 85% example. Review evidence identity and stale-history policy before closing.

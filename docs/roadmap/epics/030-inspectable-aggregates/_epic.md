@@ -1,11 +1,15 @@
 ---
 id: 030-inspectable-aggregates
 title: Inspectable aggregates
-status: planned
+status: in-progress
 owner: null
 created: 2026-09-08
 revision: 1
 ---
+
+## Main at c06270f · 2026-12-29
+
+INSP-01 established the evidence contract. In [Insights](../../../../frontend/src/routes/insights.tsx), the Sankey expands in place and category movers display values. Neither provides the requested transaction drilldown. Keep INSP-02 through INSP-04 open.
 
 ## Goal
 
