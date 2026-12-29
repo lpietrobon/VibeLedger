@@ -413,3 +413,34 @@ def test_one_leg_external_and_payment_reversal_are_not_matched_on_same_account()
         assert b.db.query(TransferPair).count() == 0
         assert b.client.patch(f"/transactions/{out.id}/annotation", json={"payment_kind": "external"}).is_success
         assert b.totals()[0] == 30
+
+
+def test_repeated_delayed_payments_are_unique_within_each_window():
+    with book() as b:
+        expected = {}
+        for month in ("10", "11"):
+            debit = b.add("debit" + month, "bank", 30, month + "-01", CARD)
+            credit = b.add("receipt" + month, "card", -30, month + "-07", CARD)
+            expected[debit.id] = credit.id
+        b.refresh()
+        def suggestions():
+            return {i["payment"]: i["match"] for i in b.get("/analytics/data-health")["issues"]
+                    if i.get("match")}
+        assert suggestions() == expected
+        assert b.get("/transfers")["total"] == 0
+        assert b.client.post("/transfers", json={"txn_a_id": debit.id, "txn_b_id": credit.id}).is_success
+        del expected[debit.id]
+        assert suggestions() == expected
+
+
+def test_delayed_match_requires_uniqueness_on_both_sides():
+    for side in ("bank", "card"):
+        with book() as b:
+            b.add("out", "bank", 30, "11-01", CARD)
+            b.add("in", "card", -30, "11-09", CARD)
+            if side == "bank":
+                b.add("other out", side, 30, "11-02", CARD)
+            else:
+                b.add("other in", side, -30, "11-10", CARD)
+            b.refresh()
+            assert not any(i.get("match") for i in b.get("/analytics/data-health")["issues"])

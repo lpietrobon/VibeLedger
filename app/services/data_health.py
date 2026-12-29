@@ -1,6 +1,7 @@
 """Read-only household checks over posted ledger evidence."""
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 from sqlalchemy import func, text
@@ -8,7 +9,7 @@ from sqlalchemy import func, text
 from app.core.time import utcnow
 from app.models.models import (Account, AccountBalanceSnapshot, DuplicateCorrection,
                                Item, SyncRun, SyncState, Transaction, TransferPair)
-from app.services.transfer_detector import _rejected_pairs, validate_pair
+from app.services.transfer_detector import MAX_POSTING_GAP_DAYS, _rejected_pairs, validate_pair
 
 
 def check_membership(db):
@@ -156,20 +157,10 @@ def health(db):
             held[amount].append(k)
         if row["payment_kind"]:
             decisions.append(dict(title="Payment classified as " + row["payment_kind"], ids=[k], undo=k))
-    rejected = _rejected_pairs(db)
-    for amount, ids in held.items():
+    matches = delayed_matches(db, held, paired, evidence)
+    for ids in held.values():
         for k in ids:
-            extra = {}
-            opposite = held.get(-amount, [])
-            if amount > 0 and len(ids) == len(opposite) == 1 and k not in paired and opposite[0] not in paired:
-                other = opposite[0]
-                if (k, other) not in rejected:
-                    try:
-                        validate_pair(db, db.get(Transaction, k), db.get(Transaction, other))
-                    except ValueError:
-                        pass
-                    else:
-                        extra["match"] = other
+            extra = {"match": matches[k]} if k in matches else {}
             add("Card payments", "Unresolved card payment · excluded from spending and income", [k], payment=k, **extra)
     for group in ("Posted contributions", "Reporting currency", "Likely refunds", "Card payments"):
         finish(group, count, fresh or group == "Posted contributions")
@@ -178,3 +169,36 @@ def health(db):
         issue["records"] = [dict(id=k, **evidence.get(k, {})) for k in issue["ids"] + (
             [issue["match"]] if "match" in issue else [])]
     return dict(revision=revision, checked_at=now.isoformat() + "Z", checks=checks, issues=issues, decisions=decisions)
+
+
+def delayed_matches(db, held, paired, evidence):
+    """Suggest only isolated edges in the graph of eligible manual pairs."""
+    rejected = _rejected_pairs(db)
+    neighbors = defaultdict(list)
+    gap = timedelta(days=MAX_POSTING_GAP_DAYS)
+
+    def posted(k):
+        return date.fromisoformat(evidence[k]["date"])
+
+    for amount, debits in held.items():
+        if amount <= 0 or -amount not in held:
+            continue
+        credits = sorted((posted(k), k) for k in held[-amount] if k not in paired)
+        dates = [day for day, _ in credits]
+        for debit in debits:
+            if debit in paired:
+                continue
+            day = posted(debit)
+            lo = bisect_left(dates, day - gap)
+            hi = bisect_right(dates, day + gap)
+            for _, credit in credits[lo:hi]:
+                if (debit, credit) in rejected:
+                    continue
+                try:
+                    validate_pair(db, db.get(Transaction, debit), db.get(Transaction, credit))
+                except ValueError:
+                    continue
+                neighbors[debit].append(credit)
+                neighbors[credit].append(debit)
+    return {k: ids[0] for k, ids in neighbors.items()
+            if len(ids) == 1 and len(neighbors[ids[0]]) == 1 and evidence[k]["amount"] > 0}
