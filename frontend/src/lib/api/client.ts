@@ -23,12 +23,13 @@ import type {
   DuplicateCorrection,
   DuplicateCorrectionsResponse,
 } from "./types";
+import { checkResponse } from "./revision";
 import { CATEGORY_COLORS } from "./theme";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "/vibeledger/api";
 const MAX_PAGE_SIZE = 500;
 
-const jsonFetch = async <T>(
+export const jsonFetch = async <T>(
   path: string,
   params?: Record<string, string | number | boolean | number[] | undefined>,
   init?: RequestInit,
@@ -54,12 +55,20 @@ const jsonFetch = async <T>(
     }
     throw new Error(detail);
   }
-  return response.json() as Promise<T>;
+  const data = await response.json() as T;
+  // Validate after parsing so a slow body cannot overwrite a newer response.
+  if ((!init?.method || init.method === "GET") && !path.startsWith("/connect/")) {
+    checkResponse(response);
+  }
+  return data;
 };
 
-const jsonBody = (method: string, body: unknown): RequestInit => ({
+export const jsonBody = (method: string, body: unknown, revision?: number): RequestInit => ({
   method,
-  headers: { "Content-Type": "application/json" },
+  headers: {
+    "Content-Type": "application/json",
+    ...(revision === undefined ? {} : {"X-Ledger-Revision": String(revision)}),
+  },
   body: JSON.stringify(body),
 });
 
@@ -97,6 +106,9 @@ type OverviewResponse = {
 };
 
 type ReportingScopeResponse = {
+  unresolved_count?: number;
+  unresolved_outgoing?: number;
+  unresolved_incoming?: number;
   currency: string | null;
   currency_status: "empty" | "unknown" | "mixed" | "single";
   currencies: string[];
@@ -135,6 +147,9 @@ function mapReportingScope(r?: Partial<ReportingScopeResponse>): ReportingScope 
     qualification: r?.qualification ?? REPORTING_UNAVAILABLE,
     startDate: r?.start_date ?? null,
     endDate: r?.end_date ?? null,
+    unresolvedCount: r?.unresolved_count,
+    unresolvedOutgoing: r?.unresolved_outgoing,
+    unresolvedIncoming: r?.unresolved_incoming,
     recordedRowCount: typeof r?.recorded_row_count === "number" ? r.recorded_row_count : 0,
     firstRecordedDate: r?.first_recorded_date ?? null,
     lastRecordedDate: r?.last_recorded_date ?? null,
@@ -385,6 +400,8 @@ export async function patchAccountNickname(
 // --- Transactions ---
 
 export async function getTransactions(params?: {
+  accountIds?: number[] | null;
+  transactionId?: number;
   startDate?: string;
   endDate?: string;
   category?: string;
@@ -395,6 +412,7 @@ export async function getTransactions(params?: {
   order?: "asc" | "desc";
 }): Promise<TransactionsResponse> {
   return jsonFetch<TransactionsResponse>("/transactions", {
+    account_ids: params?.accountIds ?? undefined, transaction_id: params?.transactionId,
     start_date: params?.startDate,
     end_date: params?.endDate,
     category: params?.category && params.category !== "All" ? params.category : undefined,
@@ -514,8 +532,8 @@ export async function applyCategoryRules(): Promise<{ updated_count: number; wou
 
 // --- Transfers ---
 
-export async function getTransfers(): Promise<TransfersResponse> {
-  return jsonFetch<TransfersResponse>("/transfers", { limit: 1000 });
+export async function getTransfers(offset = 0, accountIds?: number[] | null): Promise<TransfersResponse> {
+  return jsonFetch<TransfersResponse>("/transfers", { limit: 100, offset, account_ids: accountIds ?? undefined });
 }
 
 export async function detectTransfers(): Promise<{ created: number; pair_ids: number[] }> {

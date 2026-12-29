@@ -79,3 +79,29 @@ def test_failed_batch_preserves_ledger_balances_cursor_and_can_retry(historical,
         assert [run.status for run in db.query(SyncRun).order_by(SyncRun.id)] == ["error", "success"]
         assert sync()["added"] == 0
         assert db.query(Transaction).count() == 2
+
+
+@pytest.mark.parametrize("historical", [False, True])
+def test_detector_failure_rolls_back_source_and_cursor(monkeypatch, historical):
+    def fail(*args, **kwargs):
+        raise RuntimeError("detector failure")
+
+    client = BatchClient()
+    client.rows = [client.record("first")]
+    service = SyncService(client)
+    monkeypatch.setattr("app.services.sync_service.detect_candidates", fail)
+    with SessionLocal() as db:
+        item = Item(plaid_item_id="atomic", access_token_encrypted=encrypt_token("test"))
+        db.add(item)
+        db.flush()
+        db.add(SyncState(item_id=item.id, cursor="previous"))
+        db.commit()
+        with pytest.raises(RuntimeError, match="detector failure"):
+            if historical:
+                service.sync_item_historical(db, item.id, date(2026, 4, 1), date(2026, 4, 30))
+            else:
+                service.sync_item(db, item.id)
+    with SessionLocal() as check:
+        assert check.query(Transaction).count() == check.query(AccountBalanceSnapshot).count() == 0
+        assert check.query(SyncState).one().cursor == "previous"
+        assert check.query(SyncRun).one().status == "error"

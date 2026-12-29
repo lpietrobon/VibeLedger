@@ -97,7 +97,8 @@ export function AnnotationSheet({
         merchant_name_override: merchant || null,
         notes: notes || null,
         reviewed,
-        refund_status: refund,
+        ...(refund !== (tx.refund_status === "confirmed" || tx.refund_status === "not_refund"
+          ? tx.refund_status : "auto") ? { refund_status: refund } : {}),
       });
       onClose();
     } catch (error) {
@@ -180,9 +181,15 @@ export function AnnotationSheet({
             <p className="mb-3 rounded-md bg-sky-50 px-3 py-2 text-xs text-sky-800">
               Confirmed internal transfer — excluded from income and spending totals.
             </p>
+          ) : tx.unresolved || tx.payment_kind ? (
+            <p className="mb-3 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              {tx.unresolved ? "Unresolved card payment · excluded pending review" :
+                tx.payment_kind === "own" ? "Own payment · excluded" : "External payment · counted"}.
+              {" "}<a className="underline" href={import.meta.env.BASE_URL + "data-health"}>Review in Data Health</a>
+            </p>
           ) : tx.is_transfer_candidate ? (
             <p className="mb-3 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800">
-              Possible internal transfer — still counted until confirmed in Transfer Detection.
+              Possible internal transfer. Review its contribution in Data Health.
             </p>
           ) : null}
           {tx.refund_status ? (

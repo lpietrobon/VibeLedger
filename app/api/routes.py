@@ -10,7 +10,7 @@ import os
 import subprocess
 import time
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import Request, Response, APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import HTMLResponse
 from sqlalchemy import case, func, or_, select, text
 from sqlalchemy.orm import Session
@@ -22,6 +22,7 @@ from app.services.plaid_client import PlaidClient
 from app.models.models import (
     Account,
     AccountBalanceSnapshot,
+    BalanceCheckpoint,
     AnnotationFingerprint,
     CategoryDecisionEvent,
     CategoryRule,
@@ -56,6 +57,7 @@ from app.services.sync_service import SyncInProgressError, SyncService
 from app.services.connect_service import ConnectService
 from app.services import transfer_detector
 from app.services.accounting import (
+    card_signal,
     comparison_bounds,
     comparison_reporting,
     currency_reporting,
@@ -65,10 +67,12 @@ from app.services.accounting import (
     is_refund,
     posted_activity,
     reporting_scope,
+    unresolved,
+    weak_payment,
 )
 from app.services.duplicate_corrections import (
+    active_duplicate_ids,
     create_correction,
-    invalidate_missing_endpoints,
     mark_invalidated,
     response as duplicate_response,
 )
@@ -180,12 +184,36 @@ def _run_connect_tunnel(action: str) -> None:
         logger.warning("connect tunnel %s failed: %s", action, e)
 
 
-def get_db():
+def get_db(request: Request, response: Response):
     db = SessionLocal()
     try:
+        path = request.scope["route"].path
+        if request.method == "GET" and path != "/health" and not path.startswith("/connect/"):
+            # sqlite3 legacy transaction mode does not start a transaction on
+            # SELECT. Pin all queries in this response to the same snapshot.
+            db.connection().exec_driver_sql("BEGIN")
+            version = db.scalar(text("SELECT version FROM ledger_revision WHERE id=1"))
+            response.headers["X-Ledger-Revision"] = str(version)
+            response.headers["Cache-Control"] = "private, no-store"
         yield db
     finally:
         db.close()
+
+
+def current_review(db: Session = Depends(get_db), x_ledger_revision: int | None = Header(None)):
+    if x_ledger_revision is None:
+        return
+    # Acquire the SQLite write lock before checking, through the caller's commit.
+    matched = db.execute(text(
+        "UPDATE ledger_revision SET version=version WHERE id=1 AND version=:version"
+    ), {"version": x_ledger_revision})
+    if not matched.rowcount:
+        raise HTTPException(409, "Ledger changed. Refresh before deciding.")
+
+
+@router.get("/ledger/revision")
+def ledger_revision(db: Session = Depends(get_db)):
+    return {"revision": db.scalar(text("SELECT version FROM ledger_revision WHERE id=1"))}
 
 
 @router.get("/health")
@@ -366,17 +394,24 @@ def connect_session_status(session_token: str, db: Session = Depends(get_db)):
     }
 
 
-@router.post("/items/{item_id}/remove")
+@router.post("/items/{item_id}/remove", dependencies=[Depends(current_review)])
 def remove_item(item_id: int, db: Session = Depends(get_db)):
     item = db.query(Item).filter(Item.id == item_id).first()
     if not item:
         raise HTTPException(status_code=404, detail="item not found")
 
-    try:
-        access_token = decrypt_token(item.access_token_encrypted)
-        PlaidClient().remove_item(access_token)
-    except Exception:
-        logger.exception("Plaid item_remove failed for item %d; continuing with local cleanup", item_id)
+    if item.status != "remote_removed":
+        item.status = "unlink_pending"
+        db.commit()
+        try:
+            access_token = decrypt_token(item.access_token_encrypted)
+            PlaidClient().remove_item(access_token)
+        except Exception:
+            raise HTTPException(502, "Could not verify unlink. Local history retained.") from None
+        # Keep remote success durable even if the local cleanup rolls back.
+        item.status = "remote_removed"
+        item.access_token_encrypted = ""
+        db.commit()
 
     account_ids = [a.id for a in db.query(Account.id).filter(Account.item_id == item_id)]
     txn_ids = [t.id for t in db.query(Transaction.id).filter(Transaction.item_id == item_id)]
@@ -429,6 +464,9 @@ def remove_item(item_id: int, db: Session = Depends(get_db)):
         db.query(Transaction).filter(Transaction.item_id == item_id).delete(synchronize_session=False)
 
     if account_ids:
+        db.query(BalanceCheckpoint).filter(BalanceCheckpoint.account_id.in_(account_ids)).delete(
+            synchronize_session=False
+        )
         db.query(AccountBalanceSnapshot).filter(AccountBalanceSnapshot.account_id.in_(account_ids)).delete(
             synchronize_session=False
         )
@@ -444,8 +482,6 @@ def remove_item(item_id: int, db: Session = Depends(get_db)):
 
 @router.get("/duplicate-corrections")
 def list_duplicate_corrections(db: Session = Depends(get_db)):
-    invalidate_missing_endpoints(db)
-    db.commit()
     corrections = db.query(DuplicateCorrection).order_by(DuplicateCorrection.id).all()
     return {"items": [duplicate_response(correction) for correction in corrections]}
 
@@ -571,6 +607,13 @@ def _apply_search_query(query, parsed):
     if parsed.date_to:
         query = query.filter(Transaction.date <= parsed.date_to)
 
+    if "card-payment-review" in parsed.flags:
+        query = posted_activity(query).filter(unresolved())
+    if "needs-review" in parsed.flags:
+        query = posted_activity(query).filter(or_(
+            unresolved(), weak_payment(), TransactionAnnotation.refund_status == "likely",
+            Transaction.id.in_(select(TransferPair.txn_out_id).where(TransferPair.confirmed.is_(False))),
+            Transaction.id.in_(select(TransferPair.txn_in_id).where(TransferPair.confirmed.is_(False)))))
     if "unreviewed" in parsed.flags:
         query = query.filter(
             or_(
@@ -718,6 +761,8 @@ def list_categories(
 
 @router.get("/transactions")
 def list_transactions(
+    account_ids: Annotated[list[int] | None, Query()] = None,
+    transaction_id: int | None = None,
     db: Session = Depends(get_db),
     start_date: date | None = Query(default=None),
     end_date: date | None = Query(default=None),
@@ -752,6 +797,9 @@ def list_transactions(
         Transaction.id == TransactionAnnotation.transaction_id,
     )
 
+    base = _apply_account_filter(base, account_ids)
+    if transaction_id is not None:
+        base = base.filter(Transaction.id == transaction_id)
     if start_date:
         base = base.filter(Transaction.date >= start_date)
     if end_date:
@@ -808,11 +856,15 @@ def list_transactions(
             duplicate_by_txn[canonical_id] = "canonical"
             duplicate_by_txn[duplicate_id] = "duplicate"
 
+    held_ids = {k for k, in posted_activity(db.query(Transaction.id).outerjoin(
+        TransactionAnnotation, TransactionAnnotation.transaction_id == Transaction.id
+    )).filter(Transaction.id.in_(page_ids), unresolved())}
     return {
         "total": total,
         "items": [
             {
                 "id": t.id,
+                "unresolved": t.id in held_ids,
                 "plaid_transaction_id": t.plaid_transaction_id,
                 "date": str(t.date),
                 "amount": round(float(t.amount), 2),
@@ -831,6 +883,7 @@ def list_transactions(
                 "is_transfer": pair_by_txn.get(t.id, (None, False))[1] is True,
                 "is_transfer_candidate": pair_by_txn.get(t.id, (None, False))[1] is False and t.id in pair_by_txn,
                 "duplicate_status": duplicate_by_txn.get(t.id),
+                "payment_kind": a.payment_kind if a else None,
                 "refund_status": a.refund_status if a else None,
                 "refund_match_transaction_id": a.refund_match_transaction_id if a else None,
                 "refund_reason": a.refund_reason if a else None,
@@ -855,7 +908,7 @@ def list_transactions(
     }
 
 
-@router.patch("/transactions/{transaction_id}/annotation")
+@router.patch("/transactions/{transaction_id}/annotation", dependencies=[Depends(current_review)])
 def patch_annotation(transaction_id: int, payload: PatchAnnotationRequest, db: Session = Depends(get_db)):
     tx = db.query(Transaction).filter(Transaction.id == transaction_id).first()
     if not tx:
@@ -907,6 +960,30 @@ def _apply_annotation_payload(db: Session, tx: Transaction, payload: PatchAnnota
         annotation.notes = payload.notes or None
     if payload.reviewed is not None:
         annotation.reviewed = payload.reviewed
+    if payload.payment_kind:
+        if payload.payment_kind != "auto":
+            if (tx.pending or tx.id in active_duplicate_ids(db)
+                    or not db.query(Transaction).outerjoin(
+                        TransactionAnnotation, TransactionAnnotation.transaction_id == Transaction.id
+                    ).filter(Transaction.id == tx.id, card_signal() | weak_payment()).first()
+                    or annotation.refund_status in ("likely", "confirmed")):
+                raise HTTPException(409, "Payment evidence changed. Refresh and review again.")
+            pair = db.query(TransferPair).filter(or_(TransferPair.txn_in_id == tx.id,
+                                                   TransferPair.txn_out_id == tx.id)).first()
+            if pair and pair.confirmed:
+                raise HTTPException(409, "Unpair the transfer first")
+            if pair:
+                db.delete(pair)
+        annotation.payment_kind = None if payload.payment_kind == "auto" else payload.payment_kind
+    if payload.refund_status == "confirmed" and tx.amount >= 0:
+        raise HTTPException(409, "Only incoming transactions can be refunds")
+    if annotation.payment_kind and payload.refund_status == "confirmed":
+        raise HTTPException(409, "Reset payment treatment before confirming a refund")
+    if payload.refund_status == "confirmed" and db.query(TransferPair).filter(
+        TransferPair.confirmed.is_(True),
+        or_(TransferPair.txn_in_id == tx.id, TransferPair.txn_out_id == tx.id)
+    ).first():
+        raise HTTPException(409, "Unpair the transfer before recording a refund")
     if payload.refund_status is not None:
         if payload.refund_status == "auto":
             annotation.refund_status = None
@@ -944,7 +1021,8 @@ def _apply_annotation_payload(db: Session, tx: Transaction, payload: PatchAnnota
         fingerprint.notes = annotation.notes
         fingerprint.reviewed = annotation.reviewed
         fingerprint.is_transfer_override = annotation.is_transfer_override
-        fingerprint.refund_status = annotation.refund_status
+        if "refund_status" in fields_set:
+            fingerprint.refund_status = annotation.refund_status
         fingerprint.source_transaction_id = tx.id
         fingerprint.applied_transaction_id = tx.id
         fingerprint.applied_at = utcnow()
@@ -1625,7 +1703,7 @@ def analytics_overview(
     )
     likely_refunds = _apply_account_filter(likely_refunds_q, account_ids).scalar() or 0
     transfer_pending = (
-        db.query(func.count(TransferPair.id))
+        _scope_pairs(db.query(func.count(TransferPair.id)), account_ids)
         .filter(TransferPair.confirmed == False)  # noqa: E712
         .scalar()
     ) or 0
@@ -2294,8 +2372,9 @@ def transfers_detect(
         description="Rebuild unconfirmed automatic candidates first (keeps confirmed/manual)",
     ),
 ):
-    cleared = transfer_detector.clear_auto_pairs(db) if reset_auto else 0
-    created = transfer_detector.detect_candidates(db, window_days=window_days)
+    cleared = transfer_detector.clear_auto_pairs(db, commit=False) if reset_auto else 0
+    created = transfer_detector.detect_candidates(db, window_days=window_days, commit=False)
+    db.commit()
     return {"cleared": cleared, "created": len(created), "pair_ids": [p.id for p in created]}
 
 
@@ -2327,8 +2406,16 @@ def _transfer_side(db: Session, txn_id: int) -> dict:
     }
 
 
+def _scope_pairs(query, ids):
+    if not ids:
+        return query
+    visible = select(Transaction.id).where(Transaction.account_id.in_(ids))
+    return query.filter(or_(TransferPair.txn_out_id.in_(visible), TransferPair.txn_in_id.in_(visible)))
+
+
 @router.get("/transfers")
 def transfers_list(
+    account_ids: Annotated[list[int] | None, Query()] = None,
     db: Session = Depends(get_db),
     limit: int = Query(default=200, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
@@ -2336,17 +2423,17 @@ def transfers_list(
 ):
     """Pairs, newest first. `pending` is a whole-table count, not a page count:
     the client must not derive it by filtering `items`, which is truncated."""
-    base = db.query(TransferPair)
+    base = _scope_pairs(db.query(TransferPair), account_ids)
     if confirmed is not None:
         base = base.filter(TransferPair.confirmed == confirmed)
 
     total = base.with_entities(func.count(TransferPair.id)).scalar() or 0
     pending = (
-        db.query(func.count(TransferPair.id))
+        _scope_pairs(db.query(func.count(TransferPair.id)), account_ids)
         .filter(TransferPair.confirmed == False)  # noqa: E712
         .scalar()
     ) or 0
-    rows = base.order_by(TransferPair.id.desc()).limit(limit).offset(offset).all()
+    rows = base.order_by(TransferPair.created_at.desc(), TransferPair.id.desc()).limit(limit).offset(offset).all()
     items = []
     for p in rows:
         out = _transfer_side(db, p.txn_out_id)
@@ -2367,31 +2454,32 @@ def transfers_list(
     return {"total": total, "pending": pending, "items": items}
 
 
-@router.post("/transfers")
+@router.post("/transfers", dependencies=[Depends(current_review)])
 def transfers_create(
     payload: TransferCreateRequest,
+    remember: bool = False,
     db: Session = Depends(get_db),
 ):
     try:
-        pair = transfer_detector.manual_pair(db, payload.txn_a_id, payload.txn_b_id)
+        pair = transfer_detector.manual_pair(db, payload.txn_a_id, payload.txn_b_id, remember=remember)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {"id": pair.id, "status": "paired"}
 
 
-@router.post("/transfers/{pair_id}/confirm")
-def transfers_confirm(pair_id: int, db: Session = Depends(get_db)):
+@router.post("/transfers/{pair_id}/confirm", dependencies=[Depends(current_review)])
+def transfers_confirm(pair_id: int, remember: bool = False, db: Session = Depends(get_db)):
     pair = db.get(TransferPair, pair_id)
     if not pair:
         raise HTTPException(status_code=404, detail="pair not found")
     try:
-        pair = transfer_detector.confirm_pair(db, pair)
+        pair = transfer_detector.confirm_pair(db, pair, remember=remember)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {"id": pair.id, "confirmed": True}
 
 
-@router.delete("/transfers/{pair_id}")
+@router.delete("/transfers/{pair_id}", dependencies=[Depends(current_review)])
 def transfers_delete(pair_id: int, db: Session = Depends(get_db)):
     """Unpair, and remember the rejection.
 
@@ -2405,3 +2493,9 @@ def transfers_delete(pair_id: int, db: Session = Depends(get_db)):
     db.delete(pair)
     db.commit()
     return {"status": "unpaired", "remembered": True}
+
+
+@router.get("/analytics/data-health")
+def data_health(db: Session = Depends(get_db)):
+    from app.services.data_health import health
+    return health(db)

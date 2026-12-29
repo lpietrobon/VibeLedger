@@ -38,19 +38,11 @@ export default defineConfig({
         navigateFallbackAllowlist: [/^\/vibeledger\/frontend\//],
         navigateFallbackDenylist: [/^\/vibeledger\/api\//],
         globPatterns: ["**/*.{js,css,html,svg,png,ico,woff2}"],
-        runtimeCaching: [
-          {
-            // Last-known analytics/data so the app opens offline instead of blank.
-            urlPattern: ({ url }) => url.pathname.startsWith("/vibeledger/api/"),
-            handler: "NetworkFirst",
-            options: {
-              cacheName: "vibeledger-api",
-              networkTimeoutSeconds: 5,
-              expiration: { maxEntries: 64, maxAgeSeconds: 60 * 60 * 24 },
-              cacheableResponse: { statuses: [0, 200] },
-            },
-          },
-        ],
+        // Never combine independent offline copies of financial responses.
+        runtimeCaching: [{
+          urlPattern: ({ url }) => url.pathname.startsWith("/vibeledger/api/"),
+          handler: "NetworkOnly",
+        }],
       },
     }),
   ],

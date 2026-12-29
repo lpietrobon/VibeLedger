@@ -1,6 +1,6 @@
 # Registry (generated — do not edit by hand)
 
-_Last scan: 2026-12-29T16:24:18+00:00_
+_Last scan: 2026-12-29T17:51:07+00:00_
 
 Read `_blocked.md` before selecting work. A todo task is ready only when all
 dependencies are done; a blank assignment means unassigned.
@@ -14,6 +14,7 @@ dependencies are done; a blank assignment means unassigned.
 | [030-inspectable-aggregates](epics/030-inspectable-aggregates/_epic.md) | Inspectable aggregates | in-progress | 1 |  |
 | [040-timeline-spike-attribution](epics/040-timeline-spike-attribution/_epic.md) | Timeline spike attribution and direct investigation | in-progress | 1 |  |
 | [050-shared-date-range-semantics](epics/050-shared-date-range-semantics/_epic.md) | Shared date selection and deterministic comparison semantics | in-progress | 1 |  |
+| [070-spending-integrity](epics/070-spending-integrity/_epic.md) | Trustworthy spending and review with Plaid alone | in-progress | 2 | Codex |
 
 ## Tasks
 
@@ -79,3 +80,12 @@ dependencies are done; a blank assignment means unassigned.
 | [TIME-04](epics/050-shared-date-range-semantics/tasks/TIME-04.md) | 050-shared-date-range-semantics | todo | TIME-01, TIME-02 |  | Pin cross-screen period-selection and monetary-parity behavior with failing integration tests |
 | [TIME-05](epics/050-shared-date-range-semantics/tasks/TIME-05.md) | 050-shared-date-range-semantics | todo | TIME-03, TIME-04 |  | Integrate unified range selection across all applicable views |
 | [TIME-06](epics/050-shared-date-range-semantics/tasks/TIME-06.md) | 050-shared-date-range-semantics | todo | TIME-05 |  | Independently verify date-selection consistency and source evidence |
+| [SI-01](epics/070-spending-integrity/tasks/SI-01.md) | 070-spending-integrity | in-progress |  | Codex | Freeze changed accounting expectations and reuse existing tests |
+| [SI-02](epics/070-spending-integrity/tasks/SI-02.md) | 070-spending-integrity | todo | SI-01 |  | Protect existing decisions, precise scopes and replay behavior |
+| [SI-03](epics/070-spending-integrity/tasks/SI-03.md) | 070-spending-integrity | todo | SI-02 |  | Extend existing transaction boundaries through validation |
+| [SI-04](epics/070-spending-integrity/tasks/SI-04.md) | 070-spending-integrity | todo | SI-03 |  | Recompute transfer candidates without self-training or stale winners |
+| [SI-05](epics/070-spending-integrity/tasks/SI-05.md) | 070-spending-integrity | todo | SI-04 |  | Calculate economic treatment once and expose unresolved amounts |
+| [SI-06](epics/070-spending-integrity/tasks/SI-06.md) | 070-spending-integrity | todo | SI-05 |  | Build Data Health and connect existing review actions |
+| [SI-07](epics/070-spending-integrity/tasks/SI-07.md) | 070-spending-integrity | todo | SI-05 |  | Run Plaid-only checks and show coverage and freshness |
+| [SI-08](epics/070-spending-integrity/tasks/SI-08.md) | 070-spending-integrity | todo | SI-06, SI-07 |  | Independently verify the complete workflow and rehearse rollback |
+| [SI-09](epics/070-spending-integrity/tasks/SI-09.md) | 070-spending-integrity | todo | SI-08 |  | Optional feasibility study for Plaid Liabilities |

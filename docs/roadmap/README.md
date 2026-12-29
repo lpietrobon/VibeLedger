@@ -1,4 +1,6 @@
 # Roadmap
+[Spending integrity and Data Health](epics/070-spending-integrity/_epic.md) covers Plaid-only reporting, review and validation.
+
 
 Start with [_registry.md](_registry.md), then open the relevant epic and task.
 

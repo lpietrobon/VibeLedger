@@ -1,8 +1,9 @@
+from decimal import Decimal
 import json
 import logging
 from datetime import date, timedelta
 
-from sqlalchemy import or_
+from sqlalchemy import inspect, or_
 from sqlalchemy.orm import Session
 
 from app.core.time import utcnow
@@ -19,8 +20,10 @@ from app.models.models import (
     TransactionAnnotation,
     TransferPair,
 )
+from app.services.balance_reconciliation import observe
+from app.services.data_health import check_membership
 from app.services.plaid_client import PlaidClient
-from app.services.refund_detector import classify_refunds
+from app.services.refund_detector import _plaid_refund_code, classify_refunds
 from app.services.duplicate_corrections import (
     mark_invalidated,
     payload_currency,
@@ -28,7 +31,7 @@ from app.services.duplicate_corrections import (
     transaction_currency,
 )
 from app.services.security import decrypt_token
-from app.services.transfer_detector import clear_auto_pairs, detect_candidates, revalidate_auto_confirmed_pairs
+from app.services.transfer_detector import _provider_detail, clear_auto_pairs, detect_candidates
 from app.services.txn_fingerprint import compute_txn_hash
 
 logger = logging.getLogger(__name__)
@@ -36,6 +39,21 @@ logger = logging.getLogger(__name__)
 
 class SyncInProgressError(Exception):
     pass
+
+
+def finalize_import(db: Session) -> None:
+    """Run inside the source batch savepoint. Never commit a partial projection."""
+    db.flush()
+    # Re-evaluate all machine decisions, including ties arriving on another item.
+    # A confirmed suggestion retains detected_by=auto and is a human decision.
+    db.query(TransferPair).filter_by(detected_by="auto_confirmed").delete()
+    clear_auto_pairs(db, commit=False)
+    classify_refunds(db, commit=False)
+    detect_candidates(db, commit=False)
+    db.flush()
+    # Unit-test databases created without startup patches have no reporting view.
+    if "effective_transactions" in inspect(db.connection()).get_view_names() and check_membership(db):
+        raise ValueError("Invalid transfer membership or contribution")
 
 
 class SyncService:
@@ -50,6 +68,9 @@ class SyncService:
         item = db.query(Item).filter(Item.id == item_id).first()
         if not item:
             raise ValueError("item not found")
+
+        if item.status in ("unlink_pending", "remote_removed"):
+            raise ValueError("Item removal pending")
 
         # Recover stale runs (stuck > 30 minutes)
         stale_cutoff = utcnow() - timedelta(minutes=30)
@@ -94,9 +115,11 @@ class SyncService:
             # fresh balances or partially imported rows with an unchanged cursor.
             with db.begin_nested():
                 access_token = decrypt_token(item.access_token_encrypted)
-                self._refresh_accounts_and_snapshots(db, item_id, access_token)
+                observed = self._refresh_accounts_and_snapshots(db, item_id, access_token)
                 data = self.client.sync_transactions(access_token, state.cursor)
                 added_count, modified_count, removed_count = self._apply_changes(db, item_id, data)
+                finalize_import(db)
+                observe(db, item_id, observed, data.get("history_complete") is True)
         except Exception as exc:
             now = utcnow()
             run.status = "error"
@@ -127,19 +150,6 @@ class SyncService:
 
         db.commit()
 
-        # Candidates are provisional evidence. Rebuild them on every successful
-        # refresh, not only when this provider reports a row mutation: an older
-        # candidate may now qualify for automatic confirmation after detector
-        # logic changes or another linked account has been brought into scope.
-        # Confirmed manual decisions and rejection memory remain untouched.
-        revalidate_auto_confirmed_pairs(db)
-        clear_auto_pairs(db)
-        new_pairs = detect_candidates(db)
-        if new_pairs:
-            db.commit()
-            logger.info("Transfer detection after sync: %d new pair(s) found", len(new_pairs))
-        classify_refunds(db)
-
         return {
             "status": "success",
             "added": added_count,
@@ -165,6 +175,9 @@ class SyncService:
                 # both provider identities resolve uniquely and still satisfy
                 # the immutable duplicate contract.
                 reapply_relinked(db)
+                finalize_import(db)
+                # Imported history changes the opening ledger population.
+                observe(db, item_id, set(), False)
         except Exception as exc:
             now = utcnow()
             run.status = "error"
@@ -189,14 +202,6 @@ class SyncService:
 
         db.commit()
 
-        revalidate_auto_confirmed_pairs(db)
-        clear_auto_pairs(db)
-        new_pairs = detect_candidates(db)
-        if new_pairs:
-            db.commit()
-            logger.info("Transfer detection after historical sync: %d new pair(s) found", len(new_pairs))
-        classify_refunds(db)
-
         return {
             "status": "success",
             "added": added_count,
@@ -205,7 +210,8 @@ class SyncService:
         }
 
 
-    def _refresh_accounts_and_snapshots(self, db: Session, item_id: int, access_token: str) -> None:
+    def _refresh_accounts_and_snapshots(self, db: Session, item_id: int, access_token: str) -> set[int]:
+        observed = set()
         accounts = self.client.get_accounts(access_token)
         today = date.today()
         for a in accounts:
@@ -256,6 +262,8 @@ class SyncService:
             snap.iso_currency_code = a.get("iso_currency_code")
             snap.limit_amount = a.get("limit")
             snap.pulled_at = utcnow()
+            observed.add(existing.id)
+        return observed
 
     def _apply_changes(self, db: Session, item_id: int, payload: dict) -> tuple[int, int, int]:
         added_count = 0
@@ -284,13 +292,16 @@ class SyncService:
                 tx_date = t.get("date")
                 if isinstance(tx_date, str):
                     tx_date = date.fromisoformat(tx_date)
-                txn_hash = compute_txn_hash(account.mask, tx_date, t["amount"], t["name"])
+                amount = Decimal(str(t["amount"]))
+                if not amount.is_finite() or amount != amount.quantize(Decimal("0.01")):
+                    raise ValueError("Invalid source precision")
+                txn_hash = compute_txn_hash(account.mask, tx_date, amount, t["name"])
                 values = {
                     "plaid_transaction_id": t["transaction_id"],
                     "account_id": account.id,
                     "item_id": item_id,
                     "date": tx_date,
-                    "amount": t["amount"],
+                    "amount": amount,
                     "name": t["name"],
                     "merchant_name": t.get("merchant_name"),
                     "plaid_category_primary": t.get("plaid_category_primary"),
@@ -322,8 +333,13 @@ class SyncService:
                 old_account = db.get(Account, existing.account_id)
                 old_currency = transaction_currency(existing, old_account) if old_account else None
                 new_currency = payload_currency(values["raw_json"], account)
+                incoming = Transaction(raw_json=values["raw_json"])
+                if _provider_detail(existing) != _provider_detail(incoming) or existing.name != values["name"]:
+                    db.query(TransactionAnnotation).filter_by(transaction_id=existing.id).update(
+                        {TransactionAnnotation.payment_kind: None})
                 if (
-                    existing.amount != values["amount"]
+                    _plaid_refund_code(existing) != _plaid_refund_code(incoming)
+                    or existing.amount != values["amount"]
                     or existing.date != tx_date
                     or existing.account_id != account.id
                     or existing.pending != values["pending"]
@@ -360,6 +376,8 @@ class SyncService:
     def _clear_reconciliation(self, db: Session, txn_id: int) -> None:
         """Source changes invalidate derived matches without discarding user notes."""
         mark_invalidated(db, txn_id, "provider changed source transaction")
+        db.query(TransactionAnnotation).filter_by(transaction_id=txn_id).update(
+            {TransactionAnnotation.payment_kind: None})
         db.query(TransferPair).filter(
             or_(TransferPair.txn_out_id == txn_id, TransferPair.txn_in_id == txn_id)
         ).delete(synchronize_session=False)
@@ -386,6 +404,8 @@ class SyncService:
         ]
         if not txn_ids:
             return
+        db.query(TransactionAnnotation).filter(TransactionAnnotation.transaction_id.in_(txn_ids)).update(
+            {TransactionAnnotation.payment_kind: None})
         for txn_id in txn_ids:
             mark_invalidated(db, txn_id, "provider changed source currency")
         db.query(TransferPair).filter(

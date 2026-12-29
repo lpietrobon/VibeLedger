@@ -1,3 +1,4 @@
+import secrets
 from datetime import datetime, date
 from decimal import Decimal
 
@@ -123,6 +124,7 @@ class TransactionAnnotation(Base):
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     reviewed: Mapped[bool] = mapped_column(Boolean, default=False)
     is_transfer_override: Mapped[bool] = mapped_column(Boolean, default=False)
+    payment_kind: Mapped[str | None] = mapped_column(String(16), nullable=True)
     refund_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
     refund_match_transaction_id: Mapped[int | None] = mapped_column(
         ForeignKey("transactions.id"), nullable=True, index=True
@@ -199,7 +201,7 @@ class TransferPair(Base):
         UniqueConstraint("txn_in_id", name="uq_transfer_in"),
     )
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(primary_key=True, default=lambda: secrets.randbits(52) + 1)
     txn_out_id: Mapped[int] = mapped_column(ForeignKey("transactions.id"), index=True)
     txn_in_id: Mapped[int] = mapped_column(ForeignKey("transactions.id"), index=True)
     detected_by: Mapped[str] = mapped_column(String(16), default="auto")
@@ -298,3 +300,16 @@ class AccountBalanceSnapshot(Base):
     limit_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     source: Mapped[str] = mapped_column(String(32), default="accounts_get")
     pulled_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class BalanceCheckpoint(Base):
+    """Independent of the single daily chart snapshot, which may be overwritten."""
+    __tablename__ = "balance_checkpoints"
+
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
+    account_type: Mapped[str] = mapped_column(String(64))
+    currency: Mapped[str] = mapped_column(String(12))
+    opening_at: Mapped[datetime] = mapped_column(DateTime)
+    opening_balance: Mapped[Decimal] = mapped_column(Numeric(16, 2))
+    opening_posted: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    latest_at: Mapped[datetime] = mapped_column(DateTime)
