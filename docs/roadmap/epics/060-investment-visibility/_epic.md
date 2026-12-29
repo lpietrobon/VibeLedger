@@ -82,6 +82,13 @@ Each implementation slice has a test-first contract task and an independent veri
 - [INV-09](tasks/INV-09.md) remains **in progress** pending an independent verdict on the fixed revision. [INV-10](tasks/INV-10.md) and [INV-13](tasks/INV-13.md) are not started and remain gated on INV-09. Returns remain downstream of reconciled flows.
 - The isolated preview last showed November 28 data with live sync disabled. Production has not received the Investments UI rollout.
 
+## Branch update — 2026-12-29
+
+- Branch revision `0ae6f55` includes the merged spending-integrity work and daily investment collection wiring. The optional daily job requests both transaction and investment sync and reports a failure when investment collection is disabled or fails. The wiring does not establish that a timer is installed or that a live collection has succeeded.
+- INV-09 remains in progress, with independent verification of the final revision outstanding. INV-10 through INV-19 remain open. Fidelity coverage, billing and complete history remain unverified.
+- The generated blocker report flags TIME-02, TIME-04 and INV-06 as done while TIME-01 is not done. Resolve those status dependencies from evidence rather than marking the prerequisite complete by assumption.
+- The taxable filter recognizes `brokerage` and `taxable` subtypes. Missing and unrecognized subtypes stay in All investments. Treating `brokerage` as taxable is a provisional provider-subtype assumption; editable tax treatment remains outstanding.
+
 ## Revision Log
 
 - rev 1 (2026-11-10): Created from the investment research discussion and request for staged account visibility through returns, explicit spending separation, and possible replacement of Overview.

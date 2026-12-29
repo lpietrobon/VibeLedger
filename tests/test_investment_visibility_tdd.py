@@ -63,3 +63,19 @@ def test_historical_summary_never_uses_later_values_or_holdings(monkeypatch):
     assert missing["history"] == []
     assert latest["total_value"] == 2000
     assert latest["holdings"][0]["value"] == 1950
+
+
+def test_taxable_filter_excludes_unknown_tax_treatment():
+    from app.models.models import Account, Item
+    with SessionLocal() as db:
+        item = Item(plaid_item_id='tax-scope-item', access_token_encrypted='unused', status='active')
+        db.add(item)
+        db.flush()
+        for subtype in (None, 'other', 'brokerage', 'roth'):
+            db.add(Account(plaid_account_id=f'tax-scope-{subtype}', item_id=item.id,
+                           name=str(subtype), type='investment', subtype=subtype))
+        db.commit()
+        taxable = investment_summary(db, tax_filter='taxable')
+        all_accounts = investment_summary(db, tax_filter='all')
+    assert [account['subtype'] for account in taxable['accounts']] == ['brokerage']
+    assert len(all_accounts['accounts']) == 4

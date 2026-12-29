@@ -234,7 +234,7 @@ def investment_summary(db, start_date=None, end_date=None, account_ids=None, tax
         if tax_filter == 'all': return True
         if tax_filter == 'roth': return 'roth' in subtype
         if tax_filter == 'tax-deferred': return any(x in subtype for x in ('ira','401','403','retirement','deferred')) and 'roth' not in subtype
-        if tax_filter == 'taxable': return not any(x in subtype for x in ('ira','401','403','retirement','roth','deferred'))
+        if tax_filter == 'taxable': return subtype in {'brokerage', 'taxable'}
         return False
     for a in query.all():
         if not tax_matches(a): continue

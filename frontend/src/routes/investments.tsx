@@ -71,6 +71,7 @@ export default function InvestmentsPage() {
         </select>
       </label>
     </div>
+    {taxFilter === "taxable" ? <p className="mb-4 text-sm text-muted-foreground">Taxable uses the account subtype reported by your institution. Accounts with unknown treatment appear under All investments.</p> : null}
     <div className="mb-4 space-y-2">
       <DateRangeSelector value={historyRange} onChange={setHistoryRange} allowAll allowComparison={false}
         presets={["last-365", "current-year", "custom"]} allLabel="Since tracked" />
