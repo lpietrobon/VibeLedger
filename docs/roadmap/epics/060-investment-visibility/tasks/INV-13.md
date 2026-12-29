@@ -22,3 +22,5 @@ Read [the epic](../_epic.md) and [its spirit](../spirit.md). Preserve server-sid
 ## Execution Log
 
 - 2026-11-10: Task specified for the staged investment-visibility epic. Not started; no implementation, provider validation, failing-test baseline or independent verification claimed.
+
+- 2026-12-29: Began allocation contract coverage with synthetic API fixtures for a 60/40 fund, cash, unknown exposure, malformed weights, missing values and historical source dates. Initial test failed with 404 before the exposure endpoint existed. Further sync replay, selected-account, stale-classification, and UI verification remain open.
