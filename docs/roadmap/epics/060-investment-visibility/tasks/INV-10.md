@@ -23,3 +23,5 @@ Read [the epic](../_epic.md) and [its spirit](../spirit.md). Preserve server-sid
 ## Execution Log
 
 - 2026-11-10: Task specified for the staged investment-visibility epic. Not started; no implementation, provider validation, failing-test baseline or independent verification claimed.
+
+- 2026-12-29: Started a narrow draft for selected-account flow arithmetic with literal deposit, withdrawal, transfer, and unmatched-pair cases. See [draft contract](../artifacts/INV-10-flow-contract.md). It does not establish provider history completeness or ship gain figures. Effective-date, correction, currency, in-transit, evidence and UI requirements remain open.
