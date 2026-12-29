@@ -35,3 +35,18 @@ The prior expectations remain available at c06270f. The revised PI fixtures need
 3. Verify desktop, mobile, keyboard, offline recovery and cached client upgrades. The dashboard protects its writes by revision. Other pages do not yet enforce a single revision across all panels. Dashboard paging is local. The API returns the whole report. Large histories and repeated identical payment amounts need additional review.
 4. Check reuse approval and revocation UX before exposing route training. The API accepts explicit permission. The dashboard defaults to a single decision. Full historical restatement tracking, persistent issue histories and aligned balance reconciliation remain open. Snapshot freshness uses a 48-hour local threshold. Unverified history and bank cutoffs cannot earn a green status.
 5. Keep optional SI-09 deferred. There is no new Plaid entitlement, external data request or manual balance input. No production deployment or release decision is implied.
+
+## 2026-12-29 follow-up at 4a3fdf1
+
+This update supersedes the repeated-payment, cross-panel revision and balance-check gaps in the earlier branch record. Independent release acceptance is still pending.
+
+- 5662c67 checks manual eligibility within the posting window before requiring one valid counterpart on both sides. October and November payments of the same amount now each get their own suggestion. Ties and rejected pairs stay unpaired. Suggestions have no effect on totals.
+- c7a5f5d adds a per-account reference on the first eligible incremental sync with completed Plaid history. A second successful sync enables comparison, including on the same day. Separate checkpoints survive overwrites of daily chart snapshots. Balance changes are compared to the change in cumulative signed posted movements since the reference. Include transfers and exclude pending and suppressed duplicates. Reverse the Plaid sign for deposit accounts. A no-change sync preserves an outstanding difference. Backfill, incomplete history, missing current balances and incompatible currency invalidate the reference. Failed or stale syncs suspend comparison.
+- The Balance changes card reports consistent, review or unverified. It uses existing USD deposit and credit data only. [Plaid balance guidance](https://plaid.com/docs/api/products/transactions/) allows cached values. This is a comparison of sync observations. Cutoffs can differ, two missing entries can offset, and a correction to earlier history can affect the difference. Agreement cannot certify complete bank history. No automatic balancing entry is created.
+- 4a3fdf1 pins protected ledger GETs to an explicit SQLite read transaction and returns X-Ledger-Revision. The shared client checks the revision after decoding, rejects older responses and resets panel queries on an advance. A visible tab checks once per minute and on focus or reconnect. The PWA shell stays available offline. Financial endpoints require network access. Restart the updated backend with startup schema patches before loading the new client.
+
+### Local results
+
+- Backend suite with coverage passed 367 tests with two warnings, 87.88% combined coverage.
+- Frontend typecheck, 103 tests in America/Los_Angeles and production build passed. Tests include stale body decoding, same-revision reuse and cancellation of in-flight sibling queries.
+- Check the original household incident, actual institution refresh timing, responsive interaction and PWA upgrade behavior before release. All implementation checks here used synthetic records.
