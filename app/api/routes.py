@@ -2578,7 +2578,7 @@ def data_health(db: Session = Depends(get_db)):
 
 @router.get("/investments/summary")
 def investments_summary(start_date: date | None = None, end_date: date | None = None,
-                        account_ids: list[int] | None = None, tax_filter: str = 'all',
+                        account_ids: list[int] | None = Query(None), tax_filter: str = 'all',
                         db: Session = Depends(get_db)):
     from app.services.investment_sync import investment_summary
     if (start_date is None) != (end_date is None) or (start_date and start_date > end_date):

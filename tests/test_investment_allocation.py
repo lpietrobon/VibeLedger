@@ -90,3 +90,22 @@ def test_account_coverage_does_not_cancel_offsets_between_accounts():
     with TestClient(app) as client:
         result = client.get('/investments/summary', headers=AUTH_HEADERS).json()['allocation']
         assert result['coverage'] == 'partial'
+
+
+def test_selection_limits_allocation_to_selected_account():
+    account_id = seed()
+    with SessionLocal() as db:
+        first = db.get(Account, account_id)
+        other = Account(plaid_account_id='other-brokerage', item_id=first.item_id, name='Other', type='investment')
+        db.add(other); db.flush()
+        now = datetime(2026, 1, 20)
+        db.add(InvestmentValuation(account_id=other.id, as_of_date=now.date(), observed_at=now, value=300,
+                                   currency='USD', raw_json='{}', original_raw_json='{}'))
+        db.add(InvestmentHolding(account_id=other.id, security_id='fund', value=300, currency='USD',
+                                 raw_json='{}', is_current=True, observed_at=now))
+        db.commit()
+        other_id = other.id
+    with TestClient(app) as client:
+        result = client.get('/investments/summary', params={'account_ids':other_id}, headers=AUTH_HEADERS).json()['allocation']
+        assert result['amounts']['unknown'] == 300
+        assert all(row['account_id'] == other_id for row in result['holdings'])
