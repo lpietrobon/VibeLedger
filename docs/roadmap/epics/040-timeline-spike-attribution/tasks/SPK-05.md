@@ -24,3 +24,5 @@ Suggested role: frontend time-series/chart engineer with backend parity review. 
 ## Execution Log
 
 - 2026-10-25: Task specified from the accepted spending UX priorities. Not started; no failing-test baseline, production implementation, or independent verification claimed.
+
+- 2026-12-29 — [Main c06270f and test evidence](../artifacts/SPK-01-timeline-contract.md). Day detail and the Transactions link are merged. The chart does not display excess attribution.
