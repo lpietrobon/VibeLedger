@@ -22,6 +22,7 @@ from app.services.plaid_client import PlaidClient
 from app.models.models import (
     Account,
     AccountBalanceSnapshot,
+    BalanceCheckpoint,
     AnnotationFingerprint,
     CategoryDecisionEvent,
     CategoryRule,
@@ -446,6 +447,9 @@ def remove_item(item_id: int, db: Session = Depends(get_db)):
         db.query(Transaction).filter(Transaction.item_id == item_id).delete(synchronize_session=False)
 
     if account_ids:
+        db.query(BalanceCheckpoint).filter(BalanceCheckpoint.account_id.in_(account_ids)).delete(
+            synchronize_session=False
+        )
         db.query(AccountBalanceSnapshot).filter(AccountBalanceSnapshot.account_id.in_(account_ids)).delete(
             synchronize_session=False
         )

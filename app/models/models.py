@@ -300,3 +300,16 @@ class AccountBalanceSnapshot(Base):
     limit_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     source: Mapped[str] = mapped_column(String(32), default="accounts_get")
     pulled_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class BalanceCheckpoint(Base):
+    """Independent of the single daily chart snapshot, which may be overwritten."""
+    __tablename__ = "balance_checkpoints"
+
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
+    account_type: Mapped[str] = mapped_column(String(64))
+    currency: Mapped[str] = mapped_column(String(12))
+    opening_at: Mapped[datetime] = mapped_column(DateTime)
+    opening_balance: Mapped[Decimal] = mapped_column(Numeric(16, 2))
+    opening_posted: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    latest_at: Mapped[datetime] = mapped_column(DateTime)

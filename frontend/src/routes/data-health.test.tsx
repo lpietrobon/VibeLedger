@@ -9,7 +9,11 @@ vi.mock("@/components/layout/AppShell", () => ({ AppShell: ({children}: {childre
 vi.mock("@/lib/api/client", () => ({
   jsonFetch: async () => ({
     checked_at: "2026-01-02T00:00:00Z", decisions: [],
-    checks: [{ group: "Ledger", status: "pass", checked: 100, count: 0 },
+    balance_checks: [{account_id: 1, account: "Checking", reason: "Changes agree",
+      start: "2026-01-01T00:00:00Z", end: "2026-01-02T00:00:00Z",
+      balance_change: -30, posted_change: -30, difference: 0}],
+    checks: [{group: "Balance changes", status: "consistent", checked: 1, count: 0},
+      { group: "Ledger", status: "pass", checked: 100, count: 0 },
       { group: "History", status: "unknown", checked: 0, count: 0 }],
     issues: Array.from({length: 501}, (_, i) => ({group: "Payment", title: "Payment " + i, records: [{id: i+1}]})),
   }),
@@ -31,6 +35,9 @@ it("shows passing and unverified checks alongside all issues and exact evidence 
     });
     await click("Next");
     expect(host.querySelector('a[href$="transactionId=26"]')).toBeTruthy();
+    await click("Balance changes");
+    expect(host.textContent).toContain("Difference $0.00");
+    expect(host.textContent).toContain("Balances may be cached");
     await click("Ledger");
     expect(host.textContent).toContain("No entries");
     await click("All open");

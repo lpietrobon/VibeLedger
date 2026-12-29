@@ -6,6 +6,7 @@ import { invalidateLedger } from "@/lib/api/cache";
 
 const base = import.meta.env.BASE_URL.replace(/\/+$/, "");
 const states = {
+  consistent: ["≈ Consistent", "text-sky-700"],
   pass: ["✓ Passed", "text-emerald-700"],
   review: ["● Review", "text-amber-700"],
   error: ["! Failed", "text-red-700"],
@@ -16,7 +17,9 @@ type Evidence = { id: number; date?: string; account: string; name: string; amou
   currency?: string; spend: number; income: number };
 type Issue = { group: string; title: string; records: Evidence[]; payment?: number;
   retry?: number; match?: number; pair?: number; link?: string; undo?: number; severity: string };
-type Report = { revision: number; checks: Check[]; issues: Issue[]; decisions: Issue[]; checked_at: string };
+type BalanceCheck = { account_id: number; account: string; reason: string; start?: string; end?: string;
+  balance_change?: number; posted_change?: number; difference?: number };
+type Report = { balance_checks?: BalanceCheck[]; revision: number; checks: Check[]; issues: Issue[]; decisions: Issue[]; checked_at: string };
 const action = "rounded-md border bg-background px-3 py-2 text-xs font-medium hover:bg-secondary disabled:opacity-50";
 export default function DataHealthPage() {
   const client = useQueryClient();
@@ -64,7 +67,21 @@ export default function DataHealthPage() {
           <a className="text-sm underline" href={base + "/transfers"}>Manage transfers</a>
         </div>
         <h2 className="font-semibold">{filter === "decisions" ? "Payment decisions" : filter || "Open issues"} · {rows.length}</h2>
-        {!rows.length && <p>No entries in this view.</p>}
+        {filter === "Balance changes" && <section className="space-y-3 rounded-lg border p-4 text-sm">
+          <p>Observed changes across successful syncs, in USD. Deposits increase cash and purchases increase card debt.
+            Transfers count on each account. Pending transactions are excluded.</p>
+          <p className="text-muted-foreground">Balances may be cached. Equal changes cannot prove that all
+            transactions arrived. Missing offsetting entries can cancel out.</p>
+          {data.balance_checks?.map(r => <div key={r.account_id} className="border-t pt-2">
+            <strong>{r.account}</strong> · {r.reason}
+            {r.start && r.end && <>
+              <p className="text-xs">{new Date(r.start).toLocaleString()} – {new Date(r.end).toLocaleString()}</p>
+              <p className="tabular-nums">Balance ${r.balance_change?.toFixed(2)} · Posted ${r.posted_change?.toFixed(2)}
+                {" · "}Difference ${r.difference?.toFixed(2)}</p>
+            </>}
+          </div>)}
+        </section>}
+        {!rows.length && filter !== "Balance changes" && <p>No entries in this view.</p>}
         {rows.slice(current * 25, current * 25 + 25).map((i, n) => {
           const id = i.payment;
           const match = i.match;

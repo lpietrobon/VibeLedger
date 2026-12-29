@@ -197,6 +197,7 @@ class PlaidClient:
             "added": all_added,
             "modified": all_modified,
             "removed": all_removed,
+            "history_complete": str(response.get("transactions_update_status", "")) == "HISTORICAL_UPDATE_COMPLETE",
             "next_cursor": next_cursor,
             "has_more": False,
         }

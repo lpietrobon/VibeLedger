@@ -20,6 +20,7 @@ from app.models.models import (
     TransactionAnnotation,
     TransferPair,
 )
+from app.services.balance_reconciliation import observe
 from app.services.plaid_client import PlaidClient
 from app.services.refund_detector import classify_refunds
 from app.services.duplicate_corrections import (
@@ -115,10 +116,11 @@ class SyncService:
             # fresh balances or partially imported rows with an unchanged cursor.
             with db.begin_nested():
                 access_token = decrypt_token(item.access_token_encrypted)
-                self._refresh_accounts_and_snapshots(db, item_id, access_token)
+                observed = self._refresh_accounts_and_snapshots(db, item_id, access_token)
                 data = self.client.sync_transactions(access_token, state.cursor)
                 added_count, modified_count, removed_count = self._apply_changes(db, item_id, data)
                 finalize_import(db)
+                observe(db, item_id, observed, data.get("history_complete") is True)
         except Exception as exc:
             now = utcnow()
             run.status = "error"
@@ -175,6 +177,8 @@ class SyncService:
                 # the immutable duplicate contract.
                 reapply_relinked(db)
                 finalize_import(db)
+                # Imported history changes the opening ledger population.
+                observe(db, item_id, set(), False)
         except Exception as exc:
             now = utcnow()
             run.status = "error"
@@ -207,7 +211,8 @@ class SyncService:
         }
 
 
-    def _refresh_accounts_and_snapshots(self, db: Session, item_id: int, access_token: str) -> None:
+    def _refresh_accounts_and_snapshots(self, db: Session, item_id: int, access_token: str) -> set[int]:
+        observed = set()
         accounts = self.client.get_accounts(access_token)
         today = date.today()
         for a in accounts:
@@ -258,6 +263,8 @@ class SyncService:
             snap.iso_currency_code = a.get("iso_currency_code")
             snap.limit_amount = a.get("limit")
             snap.pulled_at = utcnow()
+            observed.add(existing.id)
+        return observed
 
     def _apply_changes(self, db: Session, item_id: int, payload: dict) -> tuple[int, int, int]:
         added_count = 0

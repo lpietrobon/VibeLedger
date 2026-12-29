@@ -9,6 +9,7 @@ from sqlalchemy import func, text
 from app.core.time import utcnow
 from app.models.models import (Account, AccountBalanceSnapshot, DuplicateCorrection,
                                Item, SyncRun, SyncState, Transaction, TransferPair)
+from app.services.balance_reconciliation import balance_checks
 from app.services.transfer_detector import MAX_POSTING_GAP_DAYS, _rejected_pairs, validate_pair
 
 
@@ -90,7 +91,18 @@ def health(db):
                 link="/accounts")
     finish("Linked account overlap", sum(map(len, groups.values())),
            fresh and sum(map(len, groups.values())) == len(accounts))
-    finish("Balance reconciliation · cutoffs unverified", 0)
+    balances = list(balance_checks(db, accounts, cutoff))
+    group = "Balance changes"
+    for r in balances:
+        if r["status"] == "review":
+            add(group, f"{r['account']} · balance changed by ${r['balance_change']:,.2f}, "
+                f"posted activity by ${r['posted_change']:,.2f}. Difference ${r['difference']:,.2f}. "
+                "Plaid may refresh balances and postings at different times. Check again after sync.",
+                link="/accounts")
+    checked = sum(r["status"] != "unknown" for r in balances)
+    finish(group, checked, False)
+    if checked and checked == len(balances) and not checks[-1]["count"]:
+        checks[-1]["status"] = "consistent"
     finish("Complete history · unverified", 0)
 
     pairs = db.query(TransferPair).order_by(TransferPair.id).all()
@@ -168,7 +180,7 @@ def health(db):
     for issue in issues + decisions:
         issue["records"] = [dict(id=k, **evidence.get(k, {})) for k in issue["ids"] + (
             [issue["match"]] if "match" in issue else [])]
-    return dict(revision=revision, checked_at=now.isoformat() + "Z", checks=checks, issues=issues, decisions=decisions)
+    return dict(balance_checks=balances, revision=revision, checked_at=now.isoformat() + "Z", checks=checks, issues=issues, decisions=decisions)
 
 
 def delayed_matches(db, held, paired, evidence):
