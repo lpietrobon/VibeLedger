@@ -24,3 +24,5 @@ Suggested role: backend analytics engineer. Prefer a small reusable analysis hel
 ## Execution Log
 
 - 2026-10-25: Task specified from the accepted spending UX priorities. Not started; no failing-test baseline, production implementation, or independent verification claimed.
+
+- 2026-12-29 — [Main c06270f and test evidence](../artifacts/SPK-01-timeline-contract.md). The detector and /analytics/timeline-spikes are merged. Reuse them and check outstanding edge cases and performance.

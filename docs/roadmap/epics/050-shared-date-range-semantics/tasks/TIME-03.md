@@ -24,3 +24,5 @@ Suggested role: frontend platform and API engineer. Consider `frontend/src/lib/d
 ## Execution Log
 
 - 2026-10-25: Task specified from the accepted spending UX priorities. Not started; no failing-test baseline, production implementation, or independent verification claimed.
+
+- 2026-12-29 — [Main c06270f and test evidence](../artifacts/TIME-01-contract.md). Shared helpers, selector and request mapping are merged. Independent comparison selection remains unfinished.

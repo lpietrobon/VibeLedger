@@ -24,3 +24,5 @@ Suggested role: independent QA reviewer. Do not copy implementation calculations
 ## Execution Log
 
 - 2026-10-25: Task specified from the accepted spending UX priorities. Not started; no failing-test baseline, production implementation, or independent verification claimed.
+
+- 2026-12-29 — [Main c06270f and test evidence](../artifacts/SPK-01-timeline-contract.md). The numerical audit covers part of the scope. Responsive checks and complete drilldown parity remain open.

@@ -2,10 +2,10 @@
 id: TIME-01
 epic: 050-shared-date-range-semantics
 title: Inventory date-filtered surfaces and settle an explicit date/comparison contract
-status: todo
+status: in-progress
 dependencies: []
 superseded_by: null
-assigned_agent: null
+assigned_agent: Codex
 created: 2026-10-25
 ---
 
@@ -25,3 +25,5 @@ Suggested role: frontend/API contract architect. Existing duplicated logic is vi
 ## Execution Log
 
 - 2026-10-25: Task specified from the accepted spending UX priorities. Not started; no failing-test baseline, production implementation, or independent verification claimed.
+
+- 2026-12-29 — [Main c06270f and test evidence](../artifacts/TIME-01-contract.md). Recorded helper behavior and literal bounds. Legacy bookmark coverage and future-date policy remain open.

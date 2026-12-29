@@ -1,11 +1,15 @@
 ---
 id: 020-product-integrity
 title: Product integrity and cleanup
-status: planned
+status: in-progress
 owner: null
 created: 2026-09-08
 revision: 3
 ---
+
+## Main at c06270f · 2026-12-29
+
+Automated integration checks passed in the [PI-12 log](tasks/PI-12.md). Wide and narrow layouts and keyboard operation still need an independent visual check. All other tasks are accepted.
 
 ## Goal
 

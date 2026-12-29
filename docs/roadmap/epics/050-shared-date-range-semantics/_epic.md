@@ -1,11 +1,21 @@
 ---
 id: 050-shared-date-range-semantics
 title: Shared date selection and deterministic comparison semantics
-status: planned
+status: in-progress
 owner: null
 created: 2026-10-25
 revision: 1
 ---
+
+## Main at c06270f · 2026-12-29
+
+[Date behavior and examples](artifacts/TIME-01-contract.md)
+
+| Tasks | Merged behavior | Open acceptance work |
+| --- | --- | --- |
+| TIME-01–03 | Typed helpers, date arithmetic tests, selector and API adapters | Review the current defaults against optional comparisons. The original selector and tests landed together. |
+| TIME-04–05 | Overview, Spending, Insights and Transactions share controls | Verify exact monetary parity, deep links and comparison choices across screens. |
+| TIME-06 | Automated coverage of individual paths | Independent integrated verification remains open. |
 
 ## Goal
 
