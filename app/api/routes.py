@@ -4,6 +4,8 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Annotated, Literal
+from decimal import Decimal
+from pydantic import BaseModel, Field, model_validator
 import logging
 import json
 import os
@@ -2584,6 +2586,39 @@ def investments_summary(start_date: date | None = None, end_date: date | None = 
     if tax_filter not in {'all', 'taxable', 'tax-deferred', 'roth'}:
         raise HTTPException(status_code=422, detail='unsupported investment tax filter')
     return investment_summary(db, start_date, end_date, account_ids, tax_filter)
+
+
+class ExposureUpdate(BaseModel):
+    stocks: Decimal = Field(ge=0, le=100, decimal_places=4)
+    bonds: Decimal = Field(ge=0, le=100, decimal_places=4)
+    cash: Decimal = Field(ge=0, le=100, decimal_places=4)
+    other: Decimal = Field(ge=0, le=100, decimal_places=4)
+    unknown: Decimal = Field(ge=0, le=100, decimal_places=4)
+    source: str = Field(min_length=1, max_length=255)
+    as_of: date
+
+    @model_validator(mode='after')
+    def validate_weights(self):
+        if sum((self.stocks, self.bonds, self.cash, self.other, self.unknown)) != 100:
+            raise ValueError('exposure percentages must add to 100')
+        if not self.source.strip():
+            raise ValueError('source is required')
+        return self
+
+
+@router.put('/investments/securities/{security_id}/exposure')
+def update_investment_exposure(security_id: str, payload: ExposureUpdate, db: Session = Depends(get_db)):
+    from app.models.models import InvestmentExposure, InvestmentSecurity
+    if db.get(InvestmentSecurity, security_id) is None:
+        raise HTTPException(status_code=404, detail='security not found')
+    exposure = db.get(InvestmentExposure, security_id)
+    if exposure is None:
+        exposure = InvestmentExposure(security_id=security_id)
+        db.add(exposure)
+    for key, value in payload.model_dump().items():
+        setattr(exposure, key, value.strip() if key == 'source' else value)
+    db.commit()
+    return {'status': 'saved'}
 
 
 @router.post("/investments/sync/{item_id}")

@@ -1,6 +1,7 @@
 export type Money = number;
 
 export type InvestmentSummary = {
+  allocation?: { amounts: Record<string, number>; weights: Record<string, number | null>; coverage: string; excluded_holdings: number; holdings: Array<{security_id: string; account_id: number; value: number; source: string | null; as_of: string | null; weights: Record<string, number>}> };
   accounts: Array<{ account_id: number; name: string; subtype?: string | null; value: Money | null; currency: string | null; valuation_status: string; coverage: string; freshness: string; observed_at: string | null }>;
   total_value: Money | null;
   currency: string | null;

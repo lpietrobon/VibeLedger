@@ -323,6 +323,18 @@ class InvestmentSecurity(Base):
     raw_json: Mapped[str] = mapped_column(Text)
 
 
+class InvestmentExposure(Base):
+    __tablename__ = 'investment_exposures'
+    security_id: Mapped[str] = mapped_column(ForeignKey('investment_securities.security_id'), primary_key=True)
+    stocks: Mapped[Decimal] = mapped_column(Numeric(9, 4))
+    bonds: Mapped[Decimal] = mapped_column(Numeric(9, 4))
+    cash: Mapped[Decimal] = mapped_column(Numeric(9, 4))
+    other: Mapped[Decimal] = mapped_column(Numeric(9, 4))
+    unknown: Mapped[Decimal] = mapped_column(Numeric(9, 4))
+    source: Mapped[str] = mapped_column(String(255))
+    as_of: Mapped[date] = mapped_column(Date)
+
+
 class InvestmentHolding(Base):
     __tablename__ = 'investment_holdings'
     __table_args__ = (UniqueConstraint('account_id', 'security_id'),)

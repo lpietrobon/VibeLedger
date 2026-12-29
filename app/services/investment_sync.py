@@ -7,7 +7,7 @@ from sqlalchemy.dialects.sqlite import insert
 
 from app.core.time import utcnow
 from app.models.models import (Account, Item, InvestmentSecurity, InvestmentHolding,
-                               InvestmentActivity, InvestmentValuation, InvestmentSyncState)
+                               InvestmentActivity, InvestmentValuation, InvestmentSyncState, InvestmentExposure)
 from app.services.plaid_client import PlaidClient
 from app.services.security import decrypt_token
 
@@ -280,6 +280,7 @@ def investment_summary(db, start_date=None, end_date=None, account_ids=None, tax
     currencies = sorted({x['currency'] for x in accounts if x['currency']})
     observed_dates = [x['date'] for x in history]
     return {'accounts':accounts,'total_value':float(total) if accounts and complete else None,
+            'allocation': investment_allocation(db, accounts, holdings),
             'currency': currencies[0] if len(currencies) == 1 else None,
             'holdings':holdings, 'history':history, 'state':state,
             'as_of': {'provenance':'observed' if history else None,
@@ -291,6 +292,41 @@ def investment_summary(db, start_date=None, end_date=None, account_ids=None, tax
             'completeness':'complete' if complete else 'partial',
             'first_observed_date':min(observed_dates) if observed_dates else None,
             'last_observed_date':max(observed_dates) if observed_dates else None}
+
+
+def investment_allocation(db, accounts, holdings):
+    """Value-weight explicit exposure; never infer exposure from instrument type."""
+    categories = ('stocks', 'bonds', 'cash', 'other', 'unknown')
+    amounts = {key: Decimal(0) for key in categories}
+    exposures = {row.security_id: row for row in db.query(InvestmentExposure).all()}
+    rows = []
+    excluded = 0
+    for holding in holdings:
+        if holding['value'] is None or holding['currency'] != 'USD' or holding['value'] < 0:
+            excluded += 1
+            continue
+        value = Decimal(str(holding['value']))
+        exposure = exposures.get(holding['security_id'])
+        if exposure and holding['observed_at'] and exposure.as_of > date.fromisoformat(holding['observed_at'][:10]):
+            exposure = None
+        weights = {key: getattr(exposure, key) if exposure else Decimal(100 if key == 'unknown' else 0) for key in categories}
+        for key in categories:
+            amounts[key] += value * weights[key] / 100
+        rows.append({'security_id': holding['security_id'], 'account_id': holding['account_id'],
+                     'value': float(value), 'source': exposure.source if exposure else None,
+                     'as_of': exposure.as_of.isoformat() if exposure else None,
+                     'weights': {key: float(weights[key]) for key in categories}})
+    total = sum(amounts.values())
+    # Account balances and holdings can disagree or omit brokerage cash.
+    # Expose coverage rather than filling the difference with an inferred asset.
+    covered = bool(accounts and not excluded and all(
+        a['value'] is not None and a['currency'] == 'USD' and
+        abs(Decimal(str(a['value'])) - sum(Decimal(str(row['value'])) for row in rows if row['account_id'] == a['account_id'])) <= Decimal('0.01')
+        for a in accounts))
+    return {'amounts': {key: float(amounts[key]) for key in categories},
+            'weights': {key: float(amounts[key] / total) if total else None for key in categories},
+            'holdings': rows, 'excluded_holdings': excluded,
+            'coverage': 'complete' if covered else 'partial', 'basis': 'observed_holdings'}
 
 
 def remove_investment_data(db,item_id,account_ids):

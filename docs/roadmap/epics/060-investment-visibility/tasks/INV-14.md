@@ -22,3 +22,5 @@ Read [the epic](../_epic.md) and [its spirit](../spirit.md). Preserve server-sid
 ## Execution Log
 
 - 2026-11-10: Task specified for the staged investment-visibility epic. Not started; no implementation, provider validation, failing-test baseline or independent verification claimed.
+
+- 2026-12-29: Implemented an initial allocation slice with explicit sourced security-level percentage splits, unknown exposure, and value-weighted USD holdings. The summary labels holdings coverage partial when values are missing, unsupported, or do not reconcile with selected account balances. Classifications are separate from provider data. This is an implementation draft, not independently verified acceptance. Flow performance, stale-source UX and broader coverage remain open.
