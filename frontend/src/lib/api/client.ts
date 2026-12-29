@@ -63,9 +63,12 @@ export const jsonFetch = async <T>(
   return data;
 };
 
-const jsonBody = (method: string, body: unknown): RequestInit => ({
+export const jsonBody = (method: string, body: unknown, revision?: number): RequestInit => ({
   method,
-  headers: { "Content-Type": "application/json" },
+  headers: {
+    "Content-Type": "application/json",
+    ...(revision === undefined ? {} : {"X-Ledger-Revision": String(revision)}),
+  },
   body: JSON.stringify(body),
 });
 

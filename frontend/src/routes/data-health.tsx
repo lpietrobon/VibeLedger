@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AppShell } from "@/components/layout/AppShell";
-import { jsonFetch } from "@/lib/api/client";
+import { jsonFetch, jsonBody } from "@/lib/api/client";
 import { invalidateLedger } from "@/lib/api/cache";
 
+const pageSize = 25;
 const base = import.meta.env.BASE_URL.replace(/\/+$/, "");
 const states = {
   consistent: ["≈ Consistent", "text-sky-700"],
@@ -28,17 +29,21 @@ export default function DataHealthPage() {
   const [filter, setFilter] = useState("");
   const [page, setPage] = useState(0);
   const select = (value: string) => { setFilter(value); setPage(0); };
-  const update = useMutation({mutationFn: (fn: () => Promise<unknown>) => fn(),
-    onSettled: () => invalidateLedger(client)});
   const data = report.data;
-  const send = (path: string, method: string, body: object) =>
-    jsonFetch(path, undefined, { method, headers: {"X-Ledger-Revision": String(data?.revision), "Content-Type": "application/json"}, body: JSON.stringify(body) });
-  const classify = (id: number, payment_kind: string) =>
-    send(`/transactions/${id}/annotation`, "PATCH", { payment_kind });
-  
+  const update = useMutation({
+    mutationFn: ({path, init}: {path: string; init: RequestInit}) => jsonFetch(path, undefined, init),
+    onSettled: () => invalidateLedger(client),
+  });
+  const send = (path: string, method = "POST", body: object = {}) => {
+    if (data) update.mutate({path, init: jsonBody(method, body, data.revision)});
+  };
+  const classify = (id: number, payment_kind: "own" | "external" | "auto") =>
+    send(`/transactions/${id}/annotation`, "PATCH", {payment_kind});
+
   const rows = filter === "decisions" ? data?.decisions ?? [] :
     data?.issues.filter(i => !filter || i.group === filter) ?? [];
-  const current = Math.min(page, Math.max(0, Math.ceil(rows.length / 25) - 1));
+  const pages = Math.ceil(rows.length / pageSize);
+  const current = Math.min(page, Math.max(0, pages - 1));
   const busy = update.isPending || report.isFetching || report.isError || report.isPaused;
   return <AppShell>
     <div className="mx-auto max-w-5xl space-y-5">
@@ -82,11 +87,8 @@ export default function DataHealthPage() {
           </div>)}
         </section>}
         {!rows.length && filter !== "Balance changes" && <p>No entries in this view.</p>}
-        {rows.slice(current * 25, current * 25 + 25).map((i, n) => {
-          const id = i.payment;
-          const match = i.match;
-          const pair = i.pair;
-          const undo = i.undo;
+        {rows.slice(current * pageSize, current * pageSize + 25).map((i, n) => {
+          const {payment: id, match, pair, undo} = i;
           return <article key={n} className="space-y-2 rounded-xl border p-4 text-sm">
             <h3 className="font-medium">{i.severity === "error" && "Failed · "}{i.title}</h3>
             {i.records.map(r => <a key={r.id} href={base + "/transactions?transactionId=" + r.id}
@@ -98,28 +100,27 @@ export default function DataHealthPage() {
             <fieldset disabled={busy} className="flex flex-wrap gap-2">
               {i.retry && <button className={action} onClick={() => {
                 if (window.confirm("Retry removal? This deletes the connection and its local history.")) {
-                  update.mutate(() => send(`/items/${i.retry}/remove`, "POST", {}));
+                  send(`/items/${i.retry}/remove`);
                 }
               }}>Retry removal</button>}
               {i.link && <a className={action} href={base + i.link}>Inspect details</a>}
               {pair && <>
-                <button className={action} onClick={() => update.mutate(() => send(`/transfers/${pair}/confirm`, "POST", {}))}>Confirm transfer</button>
-                <button className={action} onClick={() => update.mutate(() => send(`/transfers/${pair}`, "DELETE", {}))}>Reject match</button>
+                <button className={action} onClick={() => send(`/transfers/${pair}/confirm`)}>Confirm transfer</button>
+                <button className={action} onClick={() => send(`/transfers/${pair}`, "DELETE")}>Reject match</button>
               </>}
               {id && <>
-                {match && <button className={action} onClick={() => update.mutate(() =>
-                  send("/transfers", "POST", {txn_a_id: id, txn_b_id: match}))}>Pair these payments</button>}
-                <button className={action} onClick={() => update.mutate(() => classify(id, "own"))}>Own payment · exclude first entry</button>
-                <button className={action} onClick={() => update.mutate(() => classify(id, "external"))}>External · count first entry</button>
+                {match && <button className={action} onClick={() => send("/transfers", "POST", {txn_a_id: id, txn_b_id: match})}>Pair these payments</button>}
+                <button className={action} onClick={() => classify(id, "own")}>Own payment · exclude first entry</button>
+                <button className={action} onClick={() => classify(id, "external")}>External · count first entry</button>
               </>}
-              {undo && <button className={action} onClick={() => update.mutate(() => classify(undo, "auto"))}>Undo decision</button>}
+              {undo && <button className={action} onClick={() => classify(undo, "auto")}>Undo decision</button>}
             </fieldset>
           </article>;
         })}
-        {rows.length > 25 && <div className="flex items-center gap-4 text-sm">
+        {pages > 1 && <div className="flex items-center gap-4 text-sm">
           <button className={action} disabled={!current} onClick={() => setPage(current - 1)}>Previous</button>
-          Page {current + 1} of {Math.ceil(rows.length / 25)}
-          <button className={action} disabled={(current + 1) * 25 >= rows.length} onClick={() => setPage(current + 1)}>Next</button>
+          Page {current + 1} of {pages}
+          <button className={action} disabled={current + 1 >= pages} onClick={() => setPage(current + 1)}>Next</button>
         </div>}
       </>}
     </div>

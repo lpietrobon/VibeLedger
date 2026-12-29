@@ -6,8 +6,8 @@ import { expect, it, vi } from "vitest";
 import DataHealthPage from "./data-health";
 
 vi.mock("@/components/layout/AppShell", () => ({ AppShell: ({children}: {children: React.ReactNode}) => children }));
-vi.mock("@/lib/api/client", () => ({
-  jsonFetch: async () => ({
+const report = {
+    revision: 42,
     checked_at: "2026-01-02T00:00:00Z", decisions: [],
     balance_checks: [{account_id: 1, account: "Checking", reason: "Changes agree",
       start: "2026-01-01T00:00:00Z", end: "2026-01-02T00:00:00Z",
@@ -15,12 +15,13 @@ vi.mock("@/lib/api/client", () => ({
     checks: [{group: "Balance changes", status: "consistent", checked: 1, count: 0},
       { group: "Ledger", status: "pass", checked: 100, count: 0 },
       { group: "History", status: "unknown", checked: 0, count: 0 }],
-    issues: Array.from({length: 501}, (_, i) => ({group: "Payment", title: "Payment " + i, records: [{id: i+1}]})),
-  }),
-}));
+    issues: Array.from({length: 501}, (_, i) => ({group: "Payment", title: "Payment " + i, payment: i+1, records: [{id: i+1}]})),
+};
 
 it("shows passing and unverified checks alongside all issues and exact evidence links", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const fetchMock = vi.fn(async (_url: URL, _init?: RequestInit) => ({ok: true, json: async () => report}));
+  vi.stubGlobal("fetch", fetchMock);
   const host = document.createElement("div");
   const root = createRoot(host);
   const client = new QueryClient();
@@ -42,6 +43,11 @@ it("shows passing and unverified checks alongside all issues and exact evidence 
     expect(host.textContent).toContain("No entries");
     await click("All open");
     expect(host.textContent).toContain("Page 1 of 21");
+    await click("Own payment");
+    const write = fetchMock.mock.calls.find(([, init]) => init?.method === "PATCH");
+    expect(write?.[0].pathname).toMatch(/transactions\/1\/annotation$/);
+    expect(write?.[1]?.headers).toMatchObject({"X-Ledger-Revision": "42"});
+    expect(JSON.parse(String(write?.[1]?.body))).toEqual({payment_kind: "own"});
   } finally {
     await act(async () => root.unmount());
     client.clear();
