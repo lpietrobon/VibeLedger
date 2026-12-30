@@ -2,7 +2,7 @@
 id: INV-11
 epic: 060-investment-visibility
 title: Implement reconciled flows and contribution-versus-growth charts
-status: todo
+status: blocked
 dependencies: ["INV-10"]
 superseded_by: null
 assigned_agent: null
@@ -23,3 +23,4 @@ Read [the epic](../_epic.md) and [its spirit](../spirit.md). Preserve server-sid
 ## Execution Log
 
 - 2026-11-10: Task specified for the staged investment-visibility epic. Not started; no implementation, provider validation, failing-test baseline or independent verification claimed.
+- 2026-12-30: A branch draft computes qualified reported flows and gain from selected USD accounts and common observed valuations, and offers reversible activity and transfer review. It surfaces underlying records and distinguishes activity from valuation dates. Requested history is not proof of completeness; estimates and unsupported events remain qualified or withheld. Value/capital and monthly flow charts, bank-side reconciliation, full event handling, actual UI verification, and independent review remain open. INV-10 remains the prerequisite.

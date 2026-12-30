@@ -1,6 +1,6 @@
 # Blocked / Issues (generated — do not edit by hand)
 
-_Last scan: 2026-12-29T18:51:38+00:00_
+_Last scan: 2026-12-30T17:51:44+00:00_
 
 - TIME-02: marked done but dependency TIME-01 is not done
 - TIME-04: marked done but dependency TIME-01 is not done

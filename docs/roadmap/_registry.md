@@ -1,6 +1,6 @@
 # Registry (generated — do not edit by hand)
 
-_Last scan: 2026-12-29T18:51:38+00:00_
+_Last scan: 2026-12-30T17:51:44+00:00_
 
 Read `_blocked.md` before selecting work. A todo task is ready only when all
 dependencies are done; a blank assignment means unassigned.
@@ -14,7 +14,7 @@ dependencies are done; a blank assignment means unassigned.
 | [030-inspectable-aggregates](epics/030-inspectable-aggregates/_epic.md) | Inspectable aggregates | in-progress | 1 |  |
 | [040-timeline-spike-attribution](epics/040-timeline-spike-attribution/_epic.md) | Timeline spike attribution and direct investigation | in-progress | 1 |  |
 | [050-shared-date-range-semantics](epics/050-shared-date-range-semantics/_epic.md) | Shared date selection and deterministic comparison semantics | in-progress | 1 |  |
-| [060-investment-visibility](epics/060-investment-visibility/_epic.md) | Investment account visibility and trustworthy performance | in-progress | 3 | charlie |
+| [060-investment-visibility](epics/060-investment-visibility/_epic.md) | Investment account visibility and trustworthy performance | in-progress | 4 | charlie |
 | [070-spending-integrity](epics/070-spending-integrity/_epic.md) | Trustworthy spending and review with Plaid alone | in-progress | 2 | Codex |
 
 ## Tasks
@@ -91,8 +91,8 @@ dependencies are done; a blank assignment means unassigned.
 | [INV-07](epics/060-investment-visibility/tasks/INV-07.md) | 060-investment-visibility | done | INV-06 | gpt-5.6-luna | Pin balances and navigation interaction contracts |
 | [INV-08](epics/060-investment-visibility/tasks/INV-08.md) | 060-investment-visibility | done | INV-07, TIME-03 | gpt-5.6-luna | Build the Investments balances and holdings experience |
 | [INV-09](epics/060-investment-visibility/tasks/INV-09.md) | 060-investment-visibility | in-progress | INV-08 | independent-verifier | Independently verify the initial visibility milestone |
-| [INV-10](epics/060-investment-visibility/tasks/INV-10.md) | 060-investment-visibility | todo | INV-09 |  | Freeze contribution and investment-gain contracts with failing tests |
-| [INV-11](epics/060-investment-visibility/tasks/INV-11.md) | 060-investment-visibility | todo | INV-10 |  | Implement reconciled flows and contribution-versus-growth charts |
+| [INV-10](epics/060-investment-visibility/tasks/INV-10.md) | 060-investment-visibility | blocked | INV-09 |  | Freeze contribution and investment-gain contracts with failing tests |
+| [INV-11](epics/060-investment-visibility/tasks/INV-11.md) | 060-investment-visibility | blocked | INV-10 |  | Implement reconciled flows and contribution-versus-growth charts |
 | [INV-12](epics/060-investment-visibility/tasks/INV-12.md) | 060-investment-visibility | todo | INV-11 |  | Independently verify flows and dollar performance |
 | [INV-13](epics/060-investment-visibility/tasks/INV-13.md) | 060-investment-visibility | todo | INV-09 |  | Pin pooled exposure and editable classification contracts |
 | [INV-14](epics/060-investment-visibility/tasks/INV-14.md) | 060-investment-visibility | todo | INV-13 |  | Implement editable pooled allocation |

@@ -4,7 +4,7 @@ title: Investment account visibility and trustworthy performance
 status: in-progress
 owner: charlie
 created: 2026-11-10
-revision: 3
+revision: 4
 ---
 
 ## Goal
@@ -89,6 +89,12 @@ Each implementation slice has a test-first contract task and an independent veri
 - The generated blocker report flags TIME-02, TIME-04 and INV-06 as done while TIME-01 is not done. Resolve those status dependencies from evidence rather than marking the prerequisite complete by assumption.
 - The taxable filter recognizes `brokerage` and `taxable` subtypes. Missing and unrecognized subtypes stay in All investments. Treating `brokerage` as taxable is a provisional provider-subtype assumption; editable tax treatment remains outstanding.
 
+## Branch update — 2026-12-30
+
+- The branch exposes Plaid investment activity, including buys, sells, security, quantity, price, fees, account and date where supplied. The Investments page can request up to 730 days of activity from the same connected Plaid institutions. A successful request is not proof that the institution returned complete history. Historical backfill retains previously observed records when they are absent from a response, since Plaid may initialize history asynchronously.
+- A draft adds scoped reported deposits, withdrawals, net added and qualified dollar gain, with reversible, revision-pinned reviews of ambiguous activity and investment-to-investment transfer pairs. Gain is withheld for missing common valuations, uncertain activity, in-kind transfers without a supported value and transfers crossing observation boundaries. This work is not M4 acceptance: charts, bank-side funding reconciliation, fuller event coverage, actual UI verification and independent review remain open.
+- INV-09 remains the M3 release gate, and INV-10/11 remain blocked by their declared prerequisites despite the branch drafts. No provider completeness, Fidelity coverage, live synchronization, production deployment or release approval is implied. The integration flag remains disabled by default.
+
 ## Revision Log
 
 - rev 1 (2026-11-10): Created from the investment research discussion and request for staged account visibility through returns, explicit spending separation, and possible replacement of Overview.
@@ -96,3 +102,5 @@ Each implementation slice has a test-first contract task and an independent veri
 - rev 2 (2026-11-11): Owner authorized continuing through safe Schwab consent. Extract INV-00 spending isolation as an independent prerequisite to live consent, resolving the coverage/consent cycle. INV-01 coverage remains unverified; downstream ingestion milestones are unchanged.
 
 - rev 3 (2026-11-15): Owner requested autonomous TDD execution. INV-02 depends on completed INV-00 for synthetic contract development, not live INV-01. INV-01 remains mandatory before live ingestion release; downstream test/implementation/independent-verification chain unchanged. No coverage or billing evidence fabricated.
+
+- rev 4 (2026-12-30): Added an inspectable trade/activity feed and optional Plaid history request; recorded provisional flow work and preserved existing verification and release gates.
