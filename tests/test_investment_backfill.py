@@ -37,3 +37,26 @@ def test_backfill_remains_disabled_behind_the_existing_feature_flag(monkeypatch)
     monkeypatch.setattr(settings,'investment_sync_enabled',False)
     with TestClient(app) as client:
         assert client.post('/investments/history',headers=AUTH_HEADERS).status_code==409
+
+
+def test_backfill_rolls_back_a_failed_item_before_processing_the_next(monkeypatch):
+    from app.models.models import Item
+    monkeypatch.setattr(settings,'investment_sync_enabled',True)
+    with SessionLocal() as db:
+        first=seed(db)
+        db.add(Account(plaid_account_id='first-broker',item_id=first,name='First',type='investment'))
+        second=Item(plaid_item_id='second-item',access_token_encrypted='unused',status='active')
+        db.add(second); db.flush()
+        db.add(Account(plaid_account_id='second-broker',item_id=second.id,name='Second',type='investment'))
+        db.commit()
+    def sync(_service,db,item_id,start,end,*,reconcile_missing=True):
+        if item_id==first:
+            db.add(Account(plaid_account_id='must-roll-back',item_id=item_id,name='Temporary',type='investment'))
+            raise RuntimeError('partial failure')
+        db.commit()
+    with TestClient(app) as client, patch('app.services.investment_sync.InvestmentSyncService.sync_item',sync):
+        response=client.post('/investments/history',headers=AUTH_HEADERS)
+    assert response.status_code==200 and response.json()['status']=='error'
+    assert [r['status'] for r in response.json()['results']]==['error','success']
+    with SessionLocal() as db:
+        assert db.query(Account).filter_by(plaid_account_id='must-roll-back').count()==0

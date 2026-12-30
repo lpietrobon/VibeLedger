@@ -2799,6 +2799,7 @@ def investments_history(account_ids: list[int] | None = Query(None), tax_filter:
             service.sync_item(db,item_id,start,end,reconcile_missing=False)
             results.append({'item_id':item_id,'status':'success'})
         except Exception:
+            db.rollback()
             results.append({'item_id':item_id,'status':'error'})
     return {'start_date':str(start),'end_date':str(end),'results':results,
             'status':'no_items' if not results else 'error' if any(r['status']=='error' for r in results) else 'success'}
