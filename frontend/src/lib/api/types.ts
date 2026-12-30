@@ -1,5 +1,17 @@
 export type Money = number;
 
+export type InvestmentActivityItem = {
+  id: number; account_id: number; account_name: string; date: string;
+  name: string | null; type: string; subtype: string | null;
+  security_name: string | null; ticker_symbol: string | null;
+  quantity: number | null; price: number | null; fees: number | null;
+  amount: number; currency: string | null; status: string | null;
+};
+export type InvestmentActivityResponse = {
+  items: InvestmentActivityItem[]; total: number; limit: number; offset: number;
+  has_more: boolean; history_verified: false; note: string;
+};
+
 export type InvestmentSummary = {
   allocation?: { amounts: Record<string, number>; weights: Record<string, number | null>; coverage: string; excluded_holdings: number; holdings: Array<{security_id: string; account_id: number; value: number; source: string | null; as_of: string | null; weights: Record<string, number>}> };
   accounts: Array<{ account_id: number; name: string; subtype?: string | null; value: Money | null; currency: string | null; valuation_status: string; coverage: string; freshness: string; observed_at: string | null }>;

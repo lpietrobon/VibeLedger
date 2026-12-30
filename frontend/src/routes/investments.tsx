@@ -6,6 +6,7 @@ import { initialDateSelection } from "@/lib/dateRange";
 import { Section } from "@/components/finance/Section";
 import { KpiCard } from "@/components/finance/KpiCard";
 import { InvestmentAllocation } from "@/components/finance/InvestmentAllocation";
+import { InvestmentActivity } from "@/components/finance/InvestmentActivity";
 import { getInvestmentSummary } from "@/lib/api/client";
 import { formatCurrency, formatDate } from "@/lib/format";
 
@@ -99,5 +100,6 @@ export default function InvestmentsPage() {
       <InvestmentAllocation data={data} />
       <Section title="Observed value history" className="mt-4"><div className="overflow-x-auto"><table className="w-full text-left text-sm"><caption className="sr-only">Observed value history; exact dates and provenance</caption><thead><tr><th className="py-2">Date</th><th className="py-2">Value</th><th className="py-2">Provenance</th></tr></thead><tbody>{data.history.map((h, i) => <tr key={`${h.account_id}-${h.date}-${i}`} className="border-t border-border"><td className="py-2">{h.date}</td><td className="py-2">{holdingMoney(h.value, h.currency)}</td><td className="py-2">{h.provenance}</td></tr>)}</tbody></table></div></Section>
     </> : null}
+    {data && data.state !== "not_connected" ? <InvestmentActivity accountId={accountId} taxFilter={taxFilter} startDate={rangeStart ?? ""} endDate={rangeEnd ?? ""} /> : null}
   </AppShell>;
 }

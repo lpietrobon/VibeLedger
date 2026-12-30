@@ -23,6 +23,7 @@ import type {
   DuplicateCorrection,
   DuplicateCorrectionsResponse,
   InvestmentSummary,
+  InvestmentActivityResponse,
 } from "./types";
 import { checkResponse } from "./revision";
 import { CATEGORY_COLORS } from "./theme";
@@ -80,6 +81,13 @@ function apiOrigin() {
 
 export async function getInvestmentSummary(params?: { accountIds?: number[] | null; startDate?: string; endDate?: string; taxFilter?: string }): Promise<InvestmentSummary> {
   return jsonFetch<InvestmentSummary>("/investments/summary", { account_ids: params?.accountIds ?? undefined, start_date: params?.startDate, end_date: params?.endDate, tax_filter: params?.taxFilter ?? "all" });
+}
+
+export async function getInvestmentActivity(params: { accountIds?: number[] | null; startDate?: string; endDate?: string; taxFilter?: string; tradesOnly?: boolean; offset?: number }): Promise<InvestmentActivityResponse> {
+  return jsonFetch<InvestmentActivityResponse>("/investments/activity", {
+    account_ids: params.accountIds ?? undefined, start_date: params.startDate, end_date: params.endDate,
+    tax_filter: params.taxFilter ?? "all", trades_only: params.tradesOnly ?? false, offset: params.offset ?? 0,
+  });
 }
 
 // --- Analytics (all computed server-side; the client only fetches + maps) ---
