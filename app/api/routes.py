@@ -2683,3 +2683,100 @@ def investments_daily_sync(db: Session = Depends(get_db)):
             results.append({"item_id": item_id, "status": "error"})
     return {"status": "error" if any(r["status"] != "success" for r in results) else "success",
             "results": results}
+
+
+class InvestmentActivityReview(BaseModel):
+    activity_id: int
+    classification: Literal['deposit', 'withdrawal', 'internal']
+
+
+class InvestmentTransferReview(BaseModel):
+    outgoing_id: int
+    incoming_id: int
+    decision: Literal['same_transfer', 'separate']
+
+
+@router.get('/investments/performance')
+def investments_performance(start_date: date | None = None, end_date: date | None = None,
+                            account_ids: list[int] | None = Query(None), tax_filter: str = 'all',
+                            db: Session = Depends(get_db)):
+    from app.services.investment_performance import investment_performance_report
+    if (start_date is None) != (end_date is None) or (start_date and start_date > end_date):
+        raise HTTPException(422, 'investment date bounds must be ordered and supplied together')
+    if tax_filter not in {'all', 'taxable', 'tax-deferred', 'roth'}:
+        raise HTTPException(422, 'unsupported investment tax filter')
+    return investment_performance_report(db,start_date,end_date,account_ids,tax_filter)
+
+
+def _active_investment_activity(db, activity_id):
+    from app.models.models import InvestmentActivity
+    from app.services.investment_sync import INVESTMENT_TYPES
+    row = db.get(InvestmentActivity, activity_id)
+    account = db.get(Account,row.account_id) if row else None
+    item = db.get(Item,account.item_id) if account else None
+    if not row or row.is_removed or not account or (account.type or '').lower() not in INVESTMENT_TYPES or not item or item.status != 'active':
+        raise HTTPException(404, 'active investment activity not found')
+    return row
+
+
+@router.post('/investments/activity-decisions', dependencies=[Depends(current_review)])
+def review_investment_activity(payload: InvestmentActivityReview, x_ledger_revision: int = Header(...), db: Session = Depends(get_db)):
+    from app.models.models import InvestmentActivityDecision, InvestmentTransferDecision
+    from app.services.investment_performance import _activity_override_allowed
+    row = _active_investment_activity(db,payload.activity_id)
+    if not _activity_override_allowed(row,payload.classification):
+        raise HTTPException(422, 'classification is not supported by this provider record')
+    if db.query(InvestmentTransferDecision).filter(InvestmentTransferDecision.status=='active',
+            or_(InvestmentTransferDecision.outgoing_id==row.id,InvestmentTransferDecision.incoming_id==row.id)).first():
+        raise HTTPException(409, 'undo the related transfer decision first')
+    for previous in db.query(InvestmentActivityDecision).filter_by(activity_id=row.id,status='active').all():
+        previous.status='reversed'; previous.reversed_at=utcnow()
+    decision = InvestmentActivityDecision(activity_id=row.id, activity_revision=row.revision, classification=payload.classification)
+    db.add(decision); db.commit()
+    return {'id':decision.id,'status':'active'}
+
+
+@router.delete('/investments/activity-decisions/{decision_id}', dependencies=[Depends(current_review)])
+def undo_investment_activity(decision_id: int, x_ledger_revision: int = Header(...), db: Session = Depends(get_db)):
+    from app.models.models import InvestmentActivityDecision, InvestmentTransferDecision
+    decision=db.get(InvestmentActivityDecision,decision_id)
+    if not decision or decision.status != 'active': raise HTTPException(404,'active activity decision not found')
+    if db.query(InvestmentTransferDecision).filter(InvestmentTransferDecision.status=='active',
+            or_(InvestmentTransferDecision.outgoing_id==decision.activity_id,InvestmentTransferDecision.incoming_id==decision.activity_id)).first():
+        raise HTTPException(409,'undo the related transfer decision first')
+    decision.status='reversed'; decision.reversed_at=utcnow(); db.commit()
+    return {'status':'reversed'}
+
+
+@router.post('/investments/transfer-decisions', dependencies=[Depends(current_review)])
+def review_investment_transfer(payload: InvestmentTransferReview, x_ledger_revision: int = Header(...), db: Session = Depends(get_db)):
+    from app.models.models import InvestmentTransferDecision
+    from app.services.investment_performance import _reviewed_transfer_candidate
+    outgoing=_active_investment_activity(db,payload.outgoing_id)
+    incoming=_active_investment_activity(db,payload.incoming_id)
+    if outgoing.account_id == incoming.account_id:
+        raise HTTPException(422,'transfer records must be from different accounts')
+    out_kind,out_review=_reviewed_transfer_candidate(db,outgoing)
+    in_kind,in_review=_reviewed_transfer_candidate(db,incoming)
+    if out_kind!='withdrawal' or in_kind!='deposit':
+        raise HTTPException(422,'records must be eligible opposite-direction USD movements')
+    active=db.query(InvestmentTransferDecision).filter_by(status='active').all()
+    if any(d.outgoing_id==outgoing.id and d.incoming_id==incoming.id for d in active):
+        raise HTTPException(409,'this pair already has a decision')
+    if payload.decision=='same_transfer' and any(d.decision=='same_transfer' and
+        (d.outgoing_id in (outgoing.id,incoming.id) or d.incoming_id in (outgoing.id,incoming.id)) for d in active):
+        raise HTTPException(409,'one of these records is already paired')
+    decision=InvestmentTransferDecision(outgoing_id=outgoing.id,incoming_id=incoming.id,
+        outgoing_revision=outgoing.revision,incoming_revision=incoming.revision,
+        outgoing_activity_decision_id=out_review,incoming_activity_decision_id=in_review,decision=payload.decision)
+    db.add(decision); db.commit()
+    return {'id':decision.id,'status':'active'}
+
+
+@router.delete('/investments/transfer-decisions/{decision_id}', dependencies=[Depends(current_review)])
+def undo_investment_transfer(decision_id: int, x_ledger_revision: int = Header(...), db: Session = Depends(get_db)):
+    from app.models.models import InvestmentTransferDecision
+    decision=db.get(InvestmentTransferDecision,decision_id)
+    if not decision or decision.status != 'active': raise HTTPException(404,'active transfer decision not found')
+    decision.status='reversed'; decision.reversed_at=utcnow(); db.commit()
+    return {'status':'reversed'}
