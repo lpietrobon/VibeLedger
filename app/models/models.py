@@ -380,6 +380,45 @@ class InvestmentValuation(Base):
     revision: Mapped[int] = mapped_column(Integer, default=1)
 
 
+class InvestmentActivityDecision(Base):
+    """A reversible classification tied to a provider record revision."""
+    __tablename__ = 'investment_activity_decisions'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    activity_id: Mapped[int] = mapped_column(ForeignKey('investment_activity.id'), index=True)
+    activity_revision: Mapped[int] = mapped_column(Integer)
+    classification: Mapped[str] = mapped_column(String(24))
+    status: Mapped[str] = mapped_column(String(24), default='active')
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    reversed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class InvestmentTransferDecision(Base):
+    """A reversible decision about two provider activity records."""
+    __tablename__ = 'investment_transfer_decisions'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    outgoing_id: Mapped[int] = mapped_column(ForeignKey('investment_activity.id'), index=True)
+    incoming_id: Mapped[int] = mapped_column(ForeignKey('investment_activity.id'), index=True)
+    outgoing_revision: Mapped[int] = mapped_column(Integer)
+    incoming_revision: Mapped[int] = mapped_column(Integer)
+    outgoing_activity_decision_id: Mapped[int | None] = mapped_column(ForeignKey('investment_activity_decisions.id'), nullable=True)
+    incoming_activity_decision_id: Mapped[int | None] = mapped_column(ForeignKey('investment_activity_decisions.id'), nullable=True)
+    decision: Mapped[str] = mapped_column(String(24))
+    status: Mapped[str] = mapped_column(String(24), default='active')
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    reversed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class InvestmentActivityWindow(Base):
+    """A successful provider request, not proof of complete history."""
+    __tablename__ = 'investment_activity_windows'
+    __table_args__ = (UniqueConstraint('account_id', 'start_date', 'end_date'),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey('accounts.id'), index=True)
+    start_date: Mapped[date] = mapped_column(Date)
+    end_date: Mapped[date] = mapped_column(Date)
+    observed_at: Mapped[datetime] = mapped_column(DateTime)
+
+
 class InvestmentSyncState(Base):
     __tablename__ = 'investment_sync_state'
     item_id: Mapped[int] = mapped_column(ForeignKey('items.id'), primary_key=True)

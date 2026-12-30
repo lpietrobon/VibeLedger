@@ -3,11 +3,13 @@ import json
 from datetime import date, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
+from sqlalchemy import or_, select
 from sqlalchemy.dialects.sqlite import insert
 
 from app.core.time import utcnow
 from app.models.models import (Account, Item, InvestmentSecurity, InvestmentHolding,
-                               InvestmentActivity, InvestmentValuation, InvestmentSyncState, InvestmentExposure)
+                               InvestmentActivity, InvestmentValuation, InvestmentSyncState, InvestmentExposure,
+                               InvestmentActivityDecision, InvestmentTransferDecision, InvestmentActivityWindow)
 from app.services.plaid_client import PlaidClient
 from app.services.security import decrypt_token
 
@@ -78,6 +80,10 @@ class InvestmentSyncService:
             state = db.get(InvestmentSyncState, item_id)
             state.status = 'success'; state.last_success_at = now; state.error_type = None
             state.window_start = start; state.window_end = end
+            for account_id in json.loads(state.account_ids_json):
+                db.execute(insert(InvestmentActivityWindow).values(account_id=account_id, start_date=start,
+                           end_date=end, observed_at=now).on_conflict_do_update(
+                           index_elements=['account_id', 'start_date', 'end_date'], set_={'observed_at': now}))
             db.commit()
         except Exception as exc:
             db.rollback()
@@ -225,8 +231,7 @@ def holding_details(holding, security):
             'cost_basis': float(basis) if basis is not None else None}
 
 
-def investment_summary(db, start_date=None, end_date=None, account_ids=None, tax_filter='all'):
-    now=utcnow().replace(tzinfo=timezone.utc); accounts=[]; holdings=[]; history=[]; snapshot_dates=[]; total=Decimal(0); complete=True
+def selected_investment_accounts(db, account_ids=None, tax_filter='all'):
     query = db.query(Account).filter(Account.type.in_(INVESTMENT_TYPES)).order_by(Account.id)
     if account_ids is not None: query = query.filter(Account.id.in_(account_ids))
     def tax_matches(a):
@@ -236,8 +241,12 @@ def investment_summary(db, start_date=None, end_date=None, account_ids=None, tax
         if tax_filter == 'tax-deferred': return any(x in subtype for x in ('ira','401','403','retirement','deferred')) and 'roth' not in subtype
         if tax_filter == 'taxable': return subtype in {'brokerage', 'taxable'}
         return False
-    for a in query.all():
-        if not tax_matches(a): continue
+    return [account for account in query.all() if tax_matches(account)]
+
+
+def investment_summary(db, start_date=None, end_date=None, account_ids=None, tax_filter='all'):
+    now=utcnow().replace(tzinfo=timezone.utc); accounts=[]; holdings=[]; history=[]; snapshot_dates=[]; total=Decimal(0); complete=True
+    for a in selected_investment_accounts(db, account_ids, tax_filter):
         state=db.get(InvestmentSyncState,a.item_id)
         valuations = db.query(InvestmentValuation).filter_by(account_id=a.id)
         latest = valuations.order_by(InvestmentValuation.as_of_date.desc()).first()
@@ -330,7 +339,11 @@ def investment_allocation(db, accounts, holdings):
 
 
 def remove_investment_data(db,item_id,account_ids):
-    for model in (InvestmentHolding,InvestmentValuation):
+    for model in (InvestmentHolding,InvestmentValuation,InvestmentActivityWindow):
         db.query(model).filter(model.account_id.in_(account_ids)).delete(synchronize_session=False)
+    ids = select(InvestmentActivity.id).where(InvestmentActivity.item_id == item_id)
+    db.query(InvestmentTransferDecision).filter(or_(InvestmentTransferDecision.outgoing_id.in_(ids),
+                                                     InvestmentTransferDecision.incoming_id.in_(ids))).delete(synchronize_session=False)
+    db.query(InvestmentActivityDecision).filter(InvestmentActivityDecision.activity_id.in_(ids)).delete(synchronize_session=False)
     db.query(InvestmentActivity).filter_by(item_id=item_id).delete(synchronize_session=False)
     db.query(InvestmentSyncState).filter_by(item_id=item_id).delete(synchronize_session=False)

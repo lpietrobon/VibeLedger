@@ -398,7 +398,9 @@ def apply_patches(engine: Engine) -> None:
                       "transfer_pairs", "duplicate_corrections", "rejected_transfer_pairs",
                       "sync_state", "sync_runs", "account_balance_snapshots", "balance_checkpoints",
                       "category_rules", "recurring_overrides", "annotation_fingerprints",
-                      "investment_exposures"):
+                      "investment_exposures", "investment_securities", "investment_holdings",
+                      "investment_activity", "investment_valuations", "investment_sync_state",
+                      "investment_activity_windows", "investment_transfer_decisions", "investment_activity_decisions"):
             for event in ("INSERT", "UPDATE", "DELETE"):
                 conn.exec_driver_sql(
                     f"CREATE TRIGGER IF NOT EXISTS ledger_{table}_{event} AFTER {event} ON {table} "
