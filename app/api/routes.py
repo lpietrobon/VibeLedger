@@ -2780,3 +2780,25 @@ def undo_investment_transfer(decision_id: int, x_ledger_revision: int = Header(.
     if not decision or decision.status != 'active': raise HTTPException(404,'active transfer decision not found')
     decision.status='reversed'; decision.reversed_at=utcnow(); db.commit()
     return {'status':'reversed'}
+
+
+@router.post('/investments/history')
+def investments_history(account_ids: list[int] | None = Query(None), tax_filter: str = 'all', db: Session = Depends(get_db)):
+    """Request available older Plaid activity without treating omissions as deletions."""
+    if not settings.investment_sync_enabled:
+        raise HTTPException(409,'Investment data sync is not enabled')
+    if tax_filter not in {'all','taxable','tax-deferred','roth'}:
+        raise HTTPException(422,'unsupported investment tax filter')
+    from app.services.investment_sync import InvestmentSyncService, selected_investment_accounts
+    accounts=selected_investment_accounts(db,account_ids,tax_filter)
+    item_ids=sorted({a.item_id for a in accounts if db.get(Item,a.item_id) and db.get(Item,a.item_id).status=='active'})
+    end=utcnow().date(); start=end-timedelta(days=729)
+    service=InvestmentSyncService(); results=[]
+    for item_id in item_ids:
+        try:
+            service.sync_item(db,item_id,start,end,reconcile_missing=False)
+            results.append({'item_id':item_id,'status':'success'})
+        except Exception:
+            results.append({'item_id':item_id,'status':'error'})
+    return {'start_date':str(start),'end_date':str(end),'results':results,
+            'status':'no_items' if not results else 'error' if any(r['status']=='error' for r in results) else 'success'}

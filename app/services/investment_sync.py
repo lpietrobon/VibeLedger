@@ -56,7 +56,7 @@ class InvestmentSyncService:
     def __init__(self, client=None):
         self.client = client or PlaidClient()
 
-    def sync_item(self, db, item_id, start, end):
+    def sync_item(self, db, item_id, start, end, *, reconcile_missing=True):
         validate_window(start, end)
         item = db.get(Item, item_id)
         if item is None or item.status != 'active':
@@ -76,7 +76,7 @@ class InvestmentSyncService:
             holdings = self.client.get_investment_holdings(token)
             activity = self.client.get_investment_transactions(token, start, end)
             now = utcnow()
-            self._apply(db, item_id, holdings, activity, start, end, now)
+            self._apply(db, item_id, holdings, activity, start, end, now, reconcile_missing=reconcile_missing)
             state = db.get(InvestmentSyncState, item_id)
             state.status = 'success'; state.last_success_at = now; state.error_type = None
             state.window_start = start; state.window_end = end
@@ -93,7 +93,7 @@ class InvestmentSyncService:
             raise
         return {'status':'success', 'item_id':item_id, 'start_date':str(start), 'end_date':str(end)}
 
-    def _apply(self, db, item_id, holdings, activity, start, end, now):
+    def _apply(self, db, item_id, holdings, activity, start, end, now, *, reconcile_missing=True):
         # Missing collection keys are not empty successful snapshots.
         for payload, keys in [(holdings, ('accounts','holdings','securities')),
                               (activity, ('investment_transactions','securities'))]:
@@ -207,7 +207,7 @@ class InvestmentSyncService:
             row.security_id=sec; row.date=when; row.amount=amount; row.type=raw['type']; row.raw_json=data; row.is_removed=False
             db.flush()
         # Reconcile only accounts present in this complete response and requested dates.
-        if ids:
+        if ids and reconcile_missing:
             old = db.query(InvestmentActivity).filter(InvestmentActivity.item_id==item_id,
                 InvestmentActivity.account_id.in_(ids), InvestmentActivity.date>=start, InvestmentActivity.date<=end,
                 InvestmentActivity.is_removed.is_(False)).all()

@@ -91,6 +91,11 @@ export async function getInvestmentActivity(params: { accountIds?: number[] | nu
   });
 }
 
+export async function fetchInvestmentHistory(params: {accountIds?: number[] | null; taxFilter?: string}) {
+  return jsonFetch<{status: "success" | "error" | "no_items"; start_date: string; end_date: string}>(
+    "/investments/history", {account_ids: params.accountIds ?? undefined, tax_filter: params.taxFilter ?? "all"}, jsonBody("POST", {}));
+}
+
 export async function getInvestmentPerformance(params: { accountIds?: number[] | null; startDate?: string; endDate?: string; taxFilter?: string }): Promise<InvestmentPerformance> {
   return jsonFetch<InvestmentPerformance>("/investments/performance", {account_ids:params.accountIds ?? undefined,
     start_date:params.startDate, end_date:params.endDate, tax_filter:params.taxFilter ?? "all"});

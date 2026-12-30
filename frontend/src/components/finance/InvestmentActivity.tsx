@@ -1,6 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { getInvestmentActivity } from "@/lib/api/client";
+import { fetchInvestmentHistory, getInvestmentActivity } from "@/lib/api/client";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { Section } from "./Section";
 
@@ -15,6 +15,9 @@ function money(value: number | null, currency: string | null) {
 export function InvestmentActivity({ accountId, taxFilter, startDate, endDate }: Props) {
   const [tradesOnly, setTradesOnly] = useState(false);
   const [offset, setOffset] = useState(0);
+  const [fetching, setFetching] = useState(false);
+  const [message, setMessage] = useState("");
+  const client = useQueryClient();
   useEffect(() => { setOffset(0); }, [accountId, taxFilter, startDate, endDate, tradesOnly]);
   const query = useQuery({
     queryKey: ["investments-activity", accountId, taxFilter, startDate, endDate, tradesOnly, offset],
@@ -24,8 +27,20 @@ export function InvestmentActivity({ accountId, taxFilter, startDate, endDate }:
     }),
   });
   const data = query.data;
+  async function fetchHistory() {
+    setFetching(true); setMessage("");
+    try {
+      const result = await fetchInvestmentHistory({accountIds:accountId ? [Number(accountId)] : null,taxFilter});
+      setMessage(result.status === "success" ? "History requested from Plaid. Older records may take time to become available; try again later if needed." : result.status === "no_items" ? "No active investment connections matched this selection." : "Some investment connections could not be refreshed. Previous records are retained.");
+      await Promise.all(["investments-activity", "investments-summary", "investments-performance"].map(key => client.invalidateQueries({queryKey:[key]})));
+    } catch (err) { setMessage(err instanceof Error ? err.message : "History could not be requested."); }
+    finally { setFetching(false); }
+  }
   return <Section title="Investment activity" className="mt-4">
     <p className="mb-3 text-xs text-muted-foreground">Provider-reported trades and other activity. History depends on what Plaid and your institution supplied; it may be incomplete. Amount signs follow Plaid’s convention.</p>
+    <p className="mb-2 text-xs text-muted-foreground">Daily collection requests recent activity. To request older available history, refresh the selected investment connections; other accounts at the same institution may also be refreshed.</p>
+    <button type="button" className="mb-2 text-sm underline disabled:opacity-40" disabled={fetching} onClick={() => void fetchHistory()}>{fetching ? "Requesting history…" : "Fetch available history"}</button>
+    {message ? <p role="status" className="mb-2 text-sm">{message}</p> : null}
     <label className="mb-3 block text-sm"><input type="checkbox" checked={tradesOnly} onChange={event => setTradesOnly(event.target.checked)} /> Trades only (buys and sells)</label>
     {query.isLoading ? <p role="status">Loading activity…</p> : null}
     {query.isError ? <p role="alert">Investment activity could not be loaded: {query.error.message}</p> : null}
