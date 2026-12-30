@@ -1,0 +1,70 @@
+"""Cases that must fail closed when Plaid activity is ambiguous or revised."""
+from datetime import date
+from fastapi.testclient import TestClient
+from app.db.session import SessionLocal
+from app.main import app
+from app.models.models import InvestmentActivity
+from tests.conftest import AUTH_HEADERS
+from tests.test_investment_contributions import seed, event, report, send
+
+
+def test_negative_contribution_purchase_is_reviewed_not_silently_treated_as_trade():
+    item,(account,)=seed()
+    event(item,account,'wrong sign',date(2026,1,15),-200,'buy','contribution')
+    with TestClient(app) as client:
+        result=report(client)
+    assert result['status']=='needs_review' and result['gain'] is None
+    assert result['activity'][0]['classification']=='review'
+
+
+def test_generic_transfer_confirmation_works_for_selected_and_pooled_accounts():
+    item,(one,two)=seed(((1000,900),(1000,1100)))
+    event(item,one,'out',date(2026,1,10),100,'transfer','transfer')
+    event(item,two,'in',date(2026,1,11),-100,'transfer','transfer')
+    with TestClient(app) as client:
+        initial=report(client); assert initial['status']=='needs_review'
+        pair=initial['transfer_suggestions'][0]
+        saved=send(client,'/investments/transfer-decisions',initial['revision'],{
+            'outgoing_id':pair['outgoing_id'],'incoming_id':pair['incoming_id'],'decision':'same_transfer'})
+        assert saved.status_code==200
+        pooled=report(client); assert pooled['status']=='estimated' and pooled['gain']==0
+        one_result=report(client,[one]); assert one_result['withdrawals']==100 and one_result['gain']==0
+
+
+def test_cash_and_contribution_purchase_duplicate_stays_open_after_pairing():
+    item,(one,two)=seed(((1000,900),(1000,1100)))
+    event(item,one,'out',date(2026,1,10),100,'cash','withdrawal')
+    event(item,two,'cash in',date(2026,1,11),-100,'cash','contribution')
+    event(item,two,'contribution purchase',date(2026,1,11),100,'buy','contribution')
+    with TestClient(app) as client:
+        initial=report(client)
+        pair=next(p for p in initial['transfer_suggestions'] if p['incoming_amount']==100 and p['incoming_id']!=p['outgoing_id'])
+        with SessionLocal() as db:
+            incoming=db.get(InvestmentActivity,pair['incoming_id'])
+            if incoming.type!='cash':
+                pair=next(p for p in initial['transfer_suggestions'] if db.get(InvestmentActivity,p['incoming_id']).type=='cash')
+        saved=send(client,'/investments/transfer-decisions',initial['revision'],{
+            'outgoing_id':pair['outgoing_id'],'incoming_id':pair['incoming_id'],'decision':'same_transfer'})
+        assert saved.status_code==200
+        result=report(client)
+        assert result['status']=='needs_review' and result['gain'] is None
+        assert any('same contribution' in reason for reason in result['reasons'])
+        buy=next(r for r in result['activity'] if r['name']=='contribution purchase')
+        saved=send(client,'/investments/activity-decisions',result['revision'],{'activity_id':buy['id'],'classification':'internal'})
+        assert saved.status_code==200
+        assert report(client)['gain']==0
+
+
+def test_decisions_require_revision_and_stale_activity_decision_is_not_reused():
+    item,(account,)=seed()
+    event(item,account,'unclear',date(2026,1,15),-200,'transfer','transfer')
+    with TestClient(app) as client:
+        initial=report(client); row=initial['activity'][0]
+        payload={'activity_id':row['id'],'classification':'deposit'}
+        assert client.post('/investments/activity-decisions',headers=AUTH_HEADERS,json=payload).status_code==422
+        saved=send(client,'/investments/activity-decisions',initial['revision'],payload)
+        assert saved.status_code==200
+        with SessionLocal() as db:
+            activity=db.get(InvestmentActivity,row['id']); activity.amount=-190; activity.revision+=1; db.commit()
+        after=report(client); assert after['status']=='needs_review' and after['gain'] is None
+        assert after['activity'][0]['decision_stale']

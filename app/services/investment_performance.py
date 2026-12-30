@@ -77,8 +77,8 @@ def classify_activity(row):
     raw = _raw(row)
     kind = (row.type or '').strip().lower()
     subtype = str(raw.get('subtype') or '').strip().lower().replace(' ', '_')
-    if kind == 'buy' and subtype == 'contribution' and row.amount > 0:
-        return 'deposit'
+    if kind == 'buy' and subtype == 'contribution':
+        return 'deposit' if row.amount > 0 else 'review'
     if kind == 'cash' and subtype in {'deposit', 'contribution'} and row.amount < 0:
         return 'deposit'
     if kind == 'cash' and subtype in {'withdrawal', 'distribution'} and row.amount > 0:
@@ -207,8 +207,6 @@ def investment_performance_report(db, start_date=None, end_date=None, account_id
             else:
                 stale = True; classification = 'review'
         classifications[row.id] = classification
-        if inside and classification == 'review':
-            issues.append(f'{scope[row.account_id].name}: activity needs review or has changed.')
         if inside:
             result['activity'].append({'id':row.id, 'account_id':row.account_id, 'account_name':scope[row.account_id].nickname or scope[row.account_id].name,
                 'date':str(row.date), 'name':raw.get('name') or row.type, 'type':row.type, 'subtype':raw.get('subtype'),
@@ -237,6 +235,10 @@ def investment_performance_report(db, start_date=None, end_date=None, account_id
         separate.add((outgoing.id,incoming.id))
         if decision.decision == 'same_transfer':
             active_pairs.append((outgoing,incoming))
+            # The confirmation also supplies direction for an otherwise generic
+            # transfer, including when the user views only one of the accounts.
+            if outgoing.id in classifications: classifications[outgoing.id] = 'withdrawal'
+            if incoming.id in classifications: classifications[incoming.id] = 'deposit'
             if outgoing.account_id in scope and incoming.account_id in scope:
                 if start_date <= outgoing.date <= end_date and start_date <= incoming.date <= end_date:
                     excluded.update((outgoing.id,incoming.id))
@@ -245,6 +247,10 @@ def investment_performance_report(db, start_date=None, end_date=None, account_id
     for record in result['activity']:
         if record['id'] in excluded:
             record['classification'] = 'internal_transfer'
+        else:
+            record['classification'] = classifications[record['id']]
+            if record['classification'] == 'review':
+                issues.append(f"{record['account_name']}: activity needs review or has changed.")
     candidates_out, candidates_in = [], []
     for row in rows:
         if row.id in excluded:
