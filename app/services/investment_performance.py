@@ -258,6 +258,20 @@ def investment_performance_report(db, start_date=None, end_date=None, account_id
             record['classification'] = classifications[record['id']]
             if record['classification'] == 'review':
                 issues.append(f"{record['account_name']}: activity needs review, has changed, or cannot yet be valued.")
+    # The provider's requested window may have been temporarily incomplete.
+    # A previously seen event disappearing is not evidence of a zero flow.
+    removed = db.query(InvestmentActivity).filter(InvestmentActivity.account_id.in_(scope),
+        InvestmentActivity.is_removed.is_(True), InvestmentActivity.date >= start_date,
+        InvestmentActivity.date <= end_date).all()
+    for row in removed:
+        raw = _raw(row)
+        issues.append(f'{scope[row.account_id].name}: previously reported activity is absent from the latest retrieval and cannot yet be reconciled.')
+        result['activity'].append({'id':row.id, 'account_id':row.account_id,
+            'account_name':scope[row.account_id].nickname or scope[row.account_id].name,
+            'date':str(row.date), 'name':raw.get('name') or row.type, 'type':row.type,
+            'subtype':raw.get('subtype'), 'amount':float(row.amount), 'currency':raw.get('iso_currency_code'),
+            'classification':'no longer reported', 'decision_id':None, 'decision_stale':False,
+            'can_undo_decision':True, 'reviewable':False, 'allowed_classifications':[]})
     candidates_out, candidates_in = [], []
     for row in rows:
         if row.id in excluded:
@@ -316,7 +330,7 @@ def investment_performance_report(db, start_date=None, end_date=None, account_id
     opening = sum((v[first] for v in valuation_maps), Decimal(0))
     closing = sum((v[last] for v in valuation_maps), Decimal(0))
     result.update(start_date=str(first), end_date=str(last), opening_value=float(opening), closing_value=float(closing))
-    if any(row.date in (first,last) for row in inside):
+    if any(row.date in (first,last) for row in rows):
         result['reasons'].append('Activity on a valuation date cannot be ordered relative to the observation.')
         return result
     for outgoing,incoming in active_pairs:
