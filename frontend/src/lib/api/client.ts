@@ -22,6 +22,9 @@ import type {
   ReportingScope,
   DuplicateCorrection,
   DuplicateCorrectionsResponse,
+  InvestmentSummary,
+  InvestmentActivityResponse,
+  InvestmentPerformance,
 } from "./types";
 import { checkResponse } from "./revision";
 import { CATEGORY_COLORS } from "./theme";
@@ -75,6 +78,37 @@ export const jsonBody = (method: string, body: unknown, revision?: number): Requ
 function apiOrigin() {
   if (/^https?:\/\//.test(API_BASE)) return API_BASE.endsWith("/") ? API_BASE : `${API_BASE}/`;
   return new URL(API_BASE.replace(/^\//, "") + "/", window.location.origin + "/");
+}
+
+export async function getInvestmentSummary(params?: { accountIds?: number[] | null; startDate?: string; endDate?: string; taxFilter?: string }): Promise<InvestmentSummary> {
+  return jsonFetch<InvestmentSummary>("/investments/summary", { account_ids: params?.accountIds ?? undefined, start_date: params?.startDate, end_date: params?.endDate, tax_filter: params?.taxFilter ?? "all" });
+}
+
+export async function getInvestmentActivity(params: { accountIds?: number[] | null; startDate?: string; endDate?: string; taxFilter?: string; tradesOnly?: boolean; offset?: number }): Promise<InvestmentActivityResponse> {
+  return jsonFetch<InvestmentActivityResponse>("/investments/activity", {
+    account_ids: params.accountIds ?? undefined, start_date: params.startDate, end_date: params.endDate,
+    tax_filter: params.taxFilter ?? "all", trades_only: params.tradesOnly ?? false, offset: params.offset ?? 0,
+  });
+}
+
+export async function fetchInvestmentHistory(params: {accountIds?: number[] | null; taxFilter?: string}) {
+  return jsonFetch<{status: "success" | "error" | "no_items"; start_date: string; end_date: string}>(
+    "/investments/history", {account_ids: params.accountIds ?? undefined, tax_filter: params.taxFilter ?? "all"}, jsonBody("POST", {}));
+}
+
+export async function getInvestmentPerformance(params: { accountIds?: number[] | null; startDate?: string; endDate?: string; taxFilter?: string }): Promise<InvestmentPerformance> {
+  return jsonFetch<InvestmentPerformance>("/investments/performance", {account_ids:params.accountIds ?? undefined,
+    start_date:params.startDate, end_date:params.endDate, tax_filter:params.taxFilter ?? "all"});
+}
+
+export async function reviewInvestmentTransfer(revision: number, outgoingId: number, incomingId: number, decision: "same_transfer" | "separate") {
+  return jsonFetch("/investments/transfer-decisions", undefined, jsonBody("POST", {outgoing_id:outgoingId, incoming_id:incomingId, decision}, revision));
+}
+export async function reviewInvestmentActivity(revision: number, activityId: number, classification: "deposit" | "withdrawal" | "internal") {
+  return jsonFetch("/investments/activity-decisions", undefined, jsonBody("POST", {activity_id:activityId, classification}, revision));
+}
+export async function undoInvestmentDecision(revision: number, kind: "activity" | "transfer", id: number) {
+  return jsonFetch(`/investments/${kind}-decisions/${id}`, undefined, jsonBody("DELETE", undefined, revision));
 }
 
 // --- Analytics (all computed server-side; the client only fetches + maps) ---
@@ -532,8 +566,8 @@ export async function applyCategoryRules(): Promise<{ updated_count: number; wou
 
 // --- Transfers ---
 
-export async function getTransfers(offset = 0, accountIds?: number[] | null): Promise<TransfersResponse> {
-  return jsonFetch<TransfersResponse>("/transfers", { limit: 100, offset, account_ids: accountIds ?? undefined });
+export async function getTransfers(offset = 0, accountIds?: number[] | null, confirmed?: boolean): Promise<TransfersResponse> {
+  return jsonFetch<TransfersResponse>("/transfers", { limit: 100, offset, account_ids: accountIds ?? undefined, confirmed });
 }
 
 export async function detectTransfers(): Promise<{ created: number; pair_ids: number[] }> {

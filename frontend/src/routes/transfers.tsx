@@ -17,11 +17,12 @@ function txHref(id: number) {
 export default function TransfersPage() {
   const queryClient = useQueryClient();
   const [accountIds] = useAccountScope();
-  const scope = JSON.stringify(accountIds);
+  const pendingOnly = new URLSearchParams(window.location.search).get("status") === "pending";
+  const scope = JSON.stringify([accountIds, pendingOnly]);
   const [pagination, setPage] = useState({scope, offset: 0});
   const offset = pagination.scope === scope ? pagination.offset : 0;
   const setOffset = (value: number) => setPage({scope, offset: value});
-  const transfers = useQuery({ queryKey: ["transfers", offset, accountIds], queryFn: () => getTransfers(offset, accountIds) });
+  const transfers = useQuery({ queryKey: ["transfers", offset, accountIds, pendingOnly], queryFn: () => getTransfers(offset, accountIds, pendingOnly ? false : undefined) });
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const items = transfers.data?.items ?? [];
   const pending = transfers.data?.pending ?? 0;

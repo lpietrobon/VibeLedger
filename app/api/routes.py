@@ -4,6 +4,8 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Annotated, Literal
+from decimal import Decimal
+from pydantic import BaseModel, Field, model_validator
 import logging
 import json
 import os
@@ -56,6 +58,7 @@ from app.services.security import decrypt_token, encrypt_token
 from app.services.sync_service import SyncInProgressError, SyncService
 from app.services.connect_service import ConnectService
 from app.services import transfer_detector
+from app.services.account_domain import spending_activity, spending_account_ids, spending_transfer_predicate
 from app.services.accounting import (
     card_signal,
     comparison_bounds,
@@ -248,12 +251,41 @@ def create_connect_session(payload: CreateConnectSessionRequest, db: Session = D
     }
 
 
+@router.post("/items/{item_id}/investments/connect")
+def create_investment_update_session(item_id: int, db: Session = Depends(get_db)):
+    if not settings.investment_link_enabled:
+        raise HTTPException(status_code=409, detail="Investment linking is not released yet")
+    item = db.get(Item, item_id)
+    if not item or item.status != "active":
+        raise HTTPException(status_code=404, detail="active item not found")
+    try:
+        link_token = PlaidClient().create_investment_update_token(
+            "default-user", decrypt_token(item.access_token_encrypted)
+        )["link_token"]
+        _run_connect_tunnel("open")
+    except Exception:
+        # Provider exceptions may contain credentials; never reflect their body.
+        raise HTTPException(status_code=502, detail="Unable to prepare investment consent") from None
+    session = ConnectService().create_session(
+        db, link_token=link_token, purpose="investment_update",
+        plaid_item_id=item.plaid_item_id,
+    )
+    return {
+        "session_token": session.session_token,
+        "expires_at": session.expires_at.isoformat(),
+        "connect_url": f"{settings.app_base_url}/connect/start?session={session.session_token}",
+    }
+
+
 @router.get("/connect/start", response_class=HTMLResponse)
 def connect_start(session: str, db: Session = Depends(get_db)):
     svc = ConnectService()
     active = svc.get_active_session(db, session)
     if not active:
         raise HTTPException(status_code=400, detail="invalid or expired session")
+
+    if not active.link_token and active.purpose != "bank":
+        raise HTTPException(status_code=400, detail="missing update token; create a new session")
 
     if not active.link_token:
         client = PlaidClient()
@@ -353,6 +385,30 @@ def connect_complete(payload: ConnectCompleteRequest, db: Session = Depends(get_
         raise HTTPException(status_code=400, detail="invalid or expired session")
 
     client = PlaidClient()
+    if active.purpose == "investment_update":
+        item = db.query(Item).filter(Item.plaid_item_id == active.plaid_item_id, Item.status == "active").first()
+        if not item:
+            raise HTTPException(status_code=409, detail="original connection no longer available")
+        try:
+            readiness = client.get_investment_readiness(decrypt_token(item.access_token_encrypted))
+        except Exception:
+            raise HTTPException(status_code=502, detail="Unable to verify investment consent") from None
+        if readiness["investment_products"]["consented_products"] is not True:
+            raise HTTPException(status_code=409, detail="Investment consent not yet confirmed by provider")
+        # A callback is not coverage proof. No exchange, account write or sync.
+        active.status = "completed"
+        active.completed_at = utcnow()
+        db.commit()
+        cleanup_pending = False
+        try:
+            _run_connect_tunnel("close")
+        except RuntimeError:
+            cleanup_pending = True
+            logger.warning("Investment consent completed; tunnel cleanup pending")
+        return {"status": "consented", "item_id": item.plaid_item_id,
+                "coverage_verified": False, "cleanup_pending": cleanup_pending}
+    if not public_token:
+        raise HTTPException(status_code=400, detail="public_token required for a new connection")
     resp = client.exchange_public_token(public_token)
 
     existing = db.query(Item).filter(Item.plaid_item_id == resp["item_id"]).first()
@@ -462,6 +518,9 @@ def remove_item(item_id: int, db: Session = Depends(get_db)):
             synchronize_session=False
         )
         db.query(Transaction).filter(Transaction.item_id == item_id).delete(synchronize_session=False)
+
+    from app.services.investment_sync import remove_investment_data
+    remove_investment_data(db, item_id, account_ids)
 
     if account_ids:
         db.query(BalanceCheckpoint).filter(BalanceCheckpoint.account_id.in_(account_ids)).delete(
@@ -701,7 +760,7 @@ def transaction_search_suggestions(
         db.query(expr.label("value"), func.count(Transaction.id).label("n"))
         .join(Account, Account.id == Transaction.account_id)
         .outerjoin(TransactionAnnotation, Transaction.id == TransactionAnnotation.transaction_id)
-        .filter(expr.is_not(None))
+        .filter(expr.is_not(None), Transaction.account_id.in_(spending_account_ids()))
         .group_by(expr)
         .order_by(func.count(Transaction.id).desc())
         .all()
@@ -745,7 +804,7 @@ def list_categories(
         db.query(expr.label("value"), func.count(Transaction.id).label("n"))
         .join(Account, Account.id == Transaction.account_id)
         .outerjoin(TransactionAnnotation, Transaction.id == TransactionAnnotation.transaction_id)
-        .filter(expr.is_not(None))
+        .filter(expr.is_not(None), Transaction.account_id.in_(spending_account_ids()))
         .group_by(expr)
         .all()
     )
@@ -797,6 +856,7 @@ def list_transactions(
         Transaction.id == TransactionAnnotation.transaction_id,
     )
 
+    base = spending_activity(base)
     base = _apply_account_filter(base, account_ids)
     if transaction_id is not None:
         base = base.filter(Transaction.id == transaction_id)
@@ -834,6 +894,7 @@ def list_transactions(
         pair_rows = db.query(
             TransferPair.id, TransferPair.txn_out_id, TransferPair.txn_in_id, TransferPair.confirmed
         ).filter(
+            spending_transfer_predicate(TransferPair),
             or_(
                 TransferPair.txn_out_id.in_(page_ids),
                 TransferPair.txn_in_id.in_(page_ids),
@@ -1131,6 +1192,7 @@ def _scoped_transactions_query(db: Session, scope):
         TransactionAnnotation.transaction_id == Transaction.id,
     )
 
+    q = spending_activity(q)
     if scope.start_date:
         q = q.filter(Transaction.date >= scope.start_date)
     if scope.end_date:
@@ -1432,6 +1494,7 @@ def _apply_transfer_exclusion(q, include_transfers: bool):
     fingerprints, so anything carrying it was silently and permanently missing
     from spend and income.
     """
+    q = spending_activity(q)
     return q if include_transfers else exclude_confirmed_transfers(q)
 
 
@@ -1556,14 +1619,21 @@ def cashflow_trend(
 @router.get("/analytics/accounts-summary")
 def accounts_summary(db: Session = Depends(get_db)):
     accounts = db.query(Account).all()
+    from app.services.investment_sync import investment_summary
+    investment_coverage = investment_summary(db)
+    observed = {row['account_id']: row for row in investment_coverage['accounts']}
+    def balance(a):
+        return observed[a.id]['value'] if a.id in observed else a.current_balance
+    def balance_currency(a):
+        return observed[a.id]['currency'] if a.id in observed else a.currency
     reporting = currency_reporting(
-        a.currency.strip().upper() if a.currency and a.currency.strip() else None
-        for a in accounts if a.current_balance is not None
-        and a.type in {"depository", "credit", "loan"}
+        balance_currency(a).strip().upper() if balance_currency(a) and balance_currency(a).strip() else None
+        for a in accounts if balance(a) is not None
+        and a.type in {"depository", "credit", "loan", "investment", "brokerage"}
     )
     by_type: dict[str, list[dict]] = {}
     for a in accounts:
-        bal = float(a.current_balance) if a.current_balance is not None else 0.0
+        bal = float(balance(a)) if balance(a) is not None else 0.0
         by_type.setdefault(a.type or "other", []).append({
             "id": a.id,
             "name": a.name,
@@ -1571,19 +1641,20 @@ def accounts_summary(db: Session = Depends(get_db)):
             "nickname": a.nickname,
             "mask": a.mask,
             "subtype": a.subtype,
-            "current_balance": round(bal, 2),
+            "current_balance": (None if balance(a) is None and a.type in {"investment", "brokerage"} else round(bal, 2)),
             "available_balance": round(float(a.available_balance), 2) if a.available_balance is not None else None,
-            "currency": a.currency,
+            "currency": balance_currency(a),
             "credit_limit": round(float(a.credit_limit), 2) if a.credit_limit is not None else None,
         })
-    assets = sum(x["current_balance"] for x in by_type.get("depository", []))
+    assets = sum(x["current_balance"] for kind in ("depository", "investment", "brokerage") for x in by_type.get(kind, []) if x["current_balance"] is not None)
     liabilities = sum(x["current_balance"] for x in by_type.get("credit", []))
     liabilities += sum(x["current_balance"] for x in by_type.get("loan", []))
+    missing_investment = any(a.type in {"investment", "brokerage"} and balance(a) is None for a in accounts)
     return {
         "reporting": reporting,
-        "assets": round(assets, 2),
+        "assets": None if missing_investment else round(assets, 2),
         "liabilities": round(liabilities, 2),
-        "net_worth": round(assets - liabilities, 2),
+        "net_worth": None if missing_investment else round(assets - liabilities, 2),
         "groups": by_type,
         # Provider IDs are authoritative for a single link, but two provider
         # IDs can still describe the same real-world account.  Do not guess
@@ -1591,6 +1662,10 @@ def accounts_summary(db: Session = Depends(get_db)):
         "coverage": {
             "duplicate_account_coverage": "unverified",
             "history_coverage": "unverified",
+            **({"investment_accounts": [
+                {key: row[key] for key in ("account_id", "freshness", "coverage", "valuation_status", "observed_at")}
+                for row in investment_coverage["accounts"]
+            ]} if investment_coverage["accounts"] else {}),
         },
     }
 
@@ -1701,10 +1776,10 @@ def analytics_overview(
         .join(TransactionAnnotation, Transaction.id == TransactionAnnotation.transaction_id)
         .filter(TransactionAnnotation.refund_status == "likely")
     )
-    likely_refunds = _apply_account_filter(likely_refunds_q, account_ids).scalar() or 0
+    likely_refunds = _apply_account_filter(spending_activity(likely_refunds_q), account_ids).scalar() or 0
     transfer_pending = (
         _scope_pairs(db.query(func.count(TransferPair.id)), account_ids)
-        .filter(TransferPair.confirmed == False)  # noqa: E712
+        .filter(TransferPair.confirmed == False, spending_transfer_predicate(TransferPair))  # noqa: E712
         .scalar()
     ) or 0
 
@@ -2423,14 +2498,14 @@ def transfers_list(
 ):
     """Pairs, newest first. `pending` is a whole-table count, not a page count:
     the client must not derive it by filtering `items`, which is truncated."""
-    base = _scope_pairs(db.query(TransferPair), account_ids)
+    base = _scope_pairs(db.query(TransferPair), account_ids).filter(spending_transfer_predicate(TransferPair))
     if confirmed is not None:
         base = base.filter(TransferPair.confirmed == confirmed)
 
     total = base.with_entities(func.count(TransferPair.id)).scalar() or 0
     pending = (
         _scope_pairs(db.query(func.count(TransferPair.id)), account_ids)
-        .filter(TransferPair.confirmed == False)  # noqa: E712
+        .filter(TransferPair.confirmed == False, spending_transfer_predicate(TransferPair))  # noqa: E712
         .scalar()
     ) or 0
     rows = base.order_by(TransferPair.created_at.desc(), TransferPair.id.desc()).limit(limit).offset(offset).all()
@@ -2499,3 +2574,232 @@ def transfers_delete(pair_id: int, db: Session = Depends(get_db)):
 def data_health(db: Session = Depends(get_db)):
     from app.services.data_health import health
     return health(db)
+
+
+@router.get("/investments/summary")
+def investments_summary(start_date: date | None = None, end_date: date | None = None,
+                        account_ids: list[int] | None = Query(None), tax_filter: str = 'all',
+                        db: Session = Depends(get_db)):
+    from app.services.investment_sync import investment_summary
+    if (start_date is None) != (end_date is None) or (start_date and start_date > end_date):
+        raise HTTPException(status_code=422, detail='investment date bounds must be ordered and supplied together')
+    if tax_filter not in {'all', 'taxable', 'tax-deferred', 'roth'}:
+        raise HTTPException(status_code=422, detail='unsupported investment tax filter')
+    return investment_summary(db, start_date, end_date, account_ids, tax_filter)
+
+
+@router.get('/investments/activity')
+def investments_activity(start_date: date | None = None, end_date: date | None = None,
+                         account_ids: list[int] | None = Query(None), tax_filter: str = 'all',
+                         trades_only: bool = False, limit: int = Query(50, ge=1, le=200),
+                         offset: int = Query(0, ge=0), db: Session = Depends(get_db)):
+    from app.services.investment_sync import investment_activity_feed
+    if (start_date is None) != (end_date is None) or (start_date and start_date > end_date):
+        raise HTTPException(422, 'investment date bounds must be ordered and supplied together')
+    if tax_filter not in {'all', 'taxable', 'tax-deferred', 'roth'}:
+        raise HTTPException(422, 'unsupported investment tax filter')
+    return investment_activity_feed(db, start_date, end_date, account_ids, tax_filter, trades_only, limit, offset)
+
+
+class ExposureUpdate(BaseModel):
+    stocks: Decimal = Field(ge=0, le=100, decimal_places=4)
+    bonds: Decimal = Field(ge=0, le=100, decimal_places=4)
+    cash: Decimal = Field(ge=0, le=100, decimal_places=4)
+    other: Decimal = Field(ge=0, le=100, decimal_places=4)
+    unknown: Decimal = Field(ge=0, le=100, decimal_places=4)
+    source: str = Field(min_length=1, max_length=255)
+    as_of: date
+
+    @model_validator(mode='after')
+    def validate_weights(self):
+        if sum((self.stocks, self.bonds, self.cash, self.other, self.unknown)) != 100:
+            raise ValueError('exposure percentages must add to 100')
+        if not self.source.strip():
+            raise ValueError('source is required')
+        return self
+
+
+@router.put('/investments/securities/{security_id}/exposure')
+def update_investment_exposure(security_id: str, payload: ExposureUpdate, db: Session = Depends(get_db)):
+    from app.models.models import InvestmentExposure, InvestmentSecurity
+    if db.get(InvestmentSecurity, security_id) is None:
+        raise HTTPException(status_code=404, detail='security not found')
+    exposure = db.get(InvestmentExposure, security_id)
+    if exposure is None:
+        exposure = InvestmentExposure(security_id=security_id)
+        db.add(exposure)
+    for key, value in payload.model_dump().items():
+        setattr(exposure, key, value.strip() if key == 'source' else value)
+    db.commit()
+    return {'status': 'saved'}
+
+
+@router.post("/investments/sync/{item_id}")
+def investments_sync(item_id: int, start_date: date, end_date: date, db: Session = Depends(get_db)):
+    if not settings.investment_sync_enabled:
+        raise HTTPException(status_code=409, detail="Investment data sync is not released yet")
+    from app.services.investment_sync import InvestmentSyncService, validate_window
+    try:
+        validate_window(start_date, end_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    try:
+        return InvestmentSyncService().sync_item(db, item_id, start_date, end_date)
+    except Exception:
+        raise HTTPException(status_code=502, detail="Investment sync failed; last-good data preserved") from None
+
+
+@router.post("/investments/daily-sync")
+def investments_daily_sync(db: Session = Depends(get_db)):
+    """Collect one observation per active investment item; preserve failures per item."""
+    if not settings.investment_sync_enabled:
+        return {"status": "disabled", "results": []}
+    from app.services.investment_sync import InvestmentSyncService
+    from app.models.models import InvestmentValuation
+    item_ids = [row[0] for row in (db.query(Item.id).join(Account, Account.item_id == Item.id)
+                .filter(Item.status == "active", func.lower(Account.type).in_(["investment", "brokerage"]))
+                .distinct().order_by(Item.id).all())]
+    if not item_ids:
+        return {"status": "no_items", "results": []}
+    today = utcnow().date()
+    start = today - timedelta(days=29)
+    service = InvestmentSyncService()
+    results = []
+    for item_id in item_ids:
+        try:
+            attempted_at = utcnow()
+            expected_ids = {row[0] for row in db.query(Account.id).filter(
+                Account.item_id == item_id, func.lower(Account.type).in_(["investment", "brokerage"])
+            ).all()}
+            service.sync_item(db, item_id, start, today)
+            observed_ids = {row[0] for row in db.query(InvestmentValuation.account_id).filter(
+                InvestmentValuation.account_id.in_(expected_ids), InvestmentValuation.as_of_date == today,
+                InvestmentValuation.observed_at >= attempted_at, InvestmentValuation.value.is_not(None)
+            ).all()}
+            results.append({"item_id": item_id, "status": "success" if expected_ids == observed_ids else "incomplete",
+                            "expected_accounts": len(expected_ids), "valued_accounts": len(observed_ids)})
+        except Exception:
+            logger.error("Daily investment sync failed for item %d", item_id)
+            results.append({"item_id": item_id, "status": "error"})
+    return {"status": "error" if any(r["status"] != "success" for r in results) else "success",
+            "results": results}
+
+
+class InvestmentActivityReview(BaseModel):
+    activity_id: int
+    classification: Literal['deposit', 'withdrawal', 'internal']
+
+
+class InvestmentTransferReview(BaseModel):
+    outgoing_id: int
+    incoming_id: int
+    decision: Literal['same_transfer', 'separate']
+
+
+@router.get('/investments/performance')
+def investments_performance(start_date: date | None = None, end_date: date | None = None,
+                            account_ids: list[int] | None = Query(None), tax_filter: str = 'all',
+                            db: Session = Depends(get_db)):
+    from app.services.investment_performance import investment_performance_report
+    if (start_date is None) != (end_date is None) or (start_date and start_date > end_date):
+        raise HTTPException(422, 'investment date bounds must be ordered and supplied together')
+    if tax_filter not in {'all', 'taxable', 'tax-deferred', 'roth'}:
+        raise HTTPException(422, 'unsupported investment tax filter')
+    return investment_performance_report(db,start_date,end_date,account_ids,tax_filter)
+
+
+def _active_investment_activity(db, activity_id):
+    from app.models.models import InvestmentActivity
+    from app.services.investment_sync import INVESTMENT_TYPES
+    row = db.get(InvestmentActivity, activity_id)
+    account = db.get(Account,row.account_id) if row else None
+    item = db.get(Item,account.item_id) if account else None
+    if not row or row.is_removed or not account or (account.type or '').lower() not in INVESTMENT_TYPES or not item or item.status != 'active':
+        raise HTTPException(404, 'active investment activity not found')
+    return row
+
+
+@router.post('/investments/activity-decisions', dependencies=[Depends(current_review)])
+def review_investment_activity(payload: InvestmentActivityReview, x_ledger_revision: int = Header(...), db: Session = Depends(get_db)):
+    from app.models.models import InvestmentActivityDecision, InvestmentTransferDecision
+    from app.services.investment_performance import _activity_override_allowed
+    row = _active_investment_activity(db,payload.activity_id)
+    if not _activity_override_allowed(row,payload.classification):
+        raise HTTPException(422, 'classification is not supported by this provider record')
+    if db.query(InvestmentTransferDecision).filter(InvestmentTransferDecision.status=='active',
+            or_(InvestmentTransferDecision.outgoing_id==row.id,InvestmentTransferDecision.incoming_id==row.id)).first():
+        raise HTTPException(409, 'undo the related transfer decision first')
+    for previous in db.query(InvestmentActivityDecision).filter_by(activity_id=row.id,status='active').all():
+        previous.status='reversed'; previous.reversed_at=utcnow()
+    decision = InvestmentActivityDecision(activity_id=row.id, activity_revision=row.revision, classification=payload.classification)
+    db.add(decision); db.commit()
+    return {'id':decision.id,'status':'active'}
+
+
+@router.delete('/investments/activity-decisions/{decision_id}', dependencies=[Depends(current_review)])
+def undo_investment_activity(decision_id: int, x_ledger_revision: int = Header(...), db: Session = Depends(get_db)):
+    from app.models.models import InvestmentActivityDecision, InvestmentTransferDecision
+    decision=db.get(InvestmentActivityDecision,decision_id)
+    if not decision or decision.status != 'active': raise HTTPException(404,'active activity decision not found')
+    if db.query(InvestmentTransferDecision).filter(InvestmentTransferDecision.status=='active',
+            or_(InvestmentTransferDecision.outgoing_id==decision.activity_id,InvestmentTransferDecision.incoming_id==decision.activity_id)).first():
+        raise HTTPException(409,'undo the related transfer decision first')
+    decision.status='reversed'; decision.reversed_at=utcnow(); db.commit()
+    return {'status':'reversed'}
+
+
+@router.post('/investments/transfer-decisions', dependencies=[Depends(current_review)])
+def review_investment_transfer(payload: InvestmentTransferReview, x_ledger_revision: int = Header(...), db: Session = Depends(get_db)):
+    from app.models.models import InvestmentTransferDecision
+    from app.services.investment_performance import _reviewed_transfer_candidate
+    outgoing=_active_investment_activity(db,payload.outgoing_id)
+    incoming=_active_investment_activity(db,payload.incoming_id)
+    if outgoing.account_id == incoming.account_id:
+        raise HTTPException(422,'transfer records must be from different accounts')
+    out_kind,out_review=_reviewed_transfer_candidate(db,outgoing)
+    in_kind,in_review=_reviewed_transfer_candidate(db,incoming)
+    if out_kind!='withdrawal' or in_kind!='deposit':
+        raise HTTPException(422,'records must be eligible opposite-direction USD movements')
+    active=db.query(InvestmentTransferDecision).filter_by(status='active').all()
+    if any(d.outgoing_id==outgoing.id and d.incoming_id==incoming.id for d in active):
+        raise HTTPException(409,'this pair already has a decision')
+    if payload.decision=='same_transfer' and any(d.decision=='same_transfer' and
+        (d.outgoing_id in (outgoing.id,incoming.id) or d.incoming_id in (outgoing.id,incoming.id)) for d in active):
+        raise HTTPException(409,'one of these records is already paired')
+    decision=InvestmentTransferDecision(outgoing_id=outgoing.id,incoming_id=incoming.id,
+        outgoing_revision=outgoing.revision,incoming_revision=incoming.revision,
+        outgoing_activity_decision_id=out_review,incoming_activity_decision_id=in_review,decision=payload.decision)
+    db.add(decision); db.commit()
+    return {'id':decision.id,'status':'active'}
+
+
+@router.delete('/investments/transfer-decisions/{decision_id}', dependencies=[Depends(current_review)])
+def undo_investment_transfer(decision_id: int, x_ledger_revision: int = Header(...), db: Session = Depends(get_db)):
+    from app.models.models import InvestmentTransferDecision
+    decision=db.get(InvestmentTransferDecision,decision_id)
+    if not decision or decision.status != 'active': raise HTTPException(404,'active transfer decision not found')
+    decision.status='reversed'; decision.reversed_at=utcnow(); db.commit()
+    return {'status':'reversed'}
+
+
+@router.post('/investments/history')
+def investments_history(account_ids: list[int] | None = Query(None), tax_filter: str = 'all', db: Session = Depends(get_db)):
+    """Request available older Plaid activity without treating omissions as deletions."""
+    if not settings.investment_sync_enabled:
+        raise HTTPException(409,'Investment data sync is not enabled')
+    if tax_filter not in {'all','taxable','tax-deferred','roth'}:
+        raise HTTPException(422,'unsupported investment tax filter')
+    from app.services.investment_sync import InvestmentSyncService, selected_investment_accounts
+    accounts=selected_investment_accounts(db,account_ids,tax_filter)
+    item_ids=sorted({a.item_id for a in accounts if db.get(Item,a.item_id) and db.get(Item,a.item_id).status=='active'})
+    end=utcnow().date(); start=end-timedelta(days=729)
+    service=InvestmentSyncService(); results=[]
+    for item_id in item_ids:
+        try:
+            service.sync_item(db,item_id,start,end,reconcile_missing=False)
+            results.append({'item_id':item_id,'status':'success'})
+        except Exception:
+            db.rollback()
+            results.append({'item_id':item_id,'status':'error'})
+    return {'start_date':str(start),'end_date':str(end),'results':results,
+            'status':'no_items' if not results else 'error' if any(r['status']=='error' for r in results) else 'success'}

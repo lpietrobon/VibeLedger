@@ -1,10 +1,10 @@
 import { PaymentNotice } from "@/components/finance/PaymentNotice";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, ChevronRight } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { DateRangeSelector } from "@/components/finance/DateRangeSelector";
-import { initialDateSelection, rangeQuery, trendGranularity, validateRange } from "@/lib/dateRange";
+import { initialDateSelection, rangeQuery, trendGranularity, validateRange, useDateRangeSelection } from "@/lib/dateRange";
 import type { DateRangeSelection } from "@/lib/dateRange";
 import type { DateWindowParams } from "@/lib/api/client";
 import { KpiCard } from "@/components/finance/KpiCard";
@@ -33,11 +33,15 @@ function appHref(path: string) {
 }
 
 export default function OverviewPage() {
-  const [accountIds] = useAccountScope();
+  useEffect(() => {
+    if (window.location.hash === "#needs-attention") {
+      document.getElementById("needs-attention")?.scrollIntoView();
+    }
+  }, []);
 
-  const [dateRange, setDateRange] = useState<DateRangeSelection>(() => ({
-    ...initialDateSelection("current-month"), comparison: "previous-month",
-  }));
+  const [accountIds] = useAccountScope();
+  const [dateRange, setDateRange] = useDateRangeSelection({    ...initialDateSelection("current-month"), comparison: "previous-month",
+  });
   const dates: DateWindowParams = { ...rangeQuery(dateRange), accountIds };
   const key = [accountIds, dates.startDate, dates.endDate, dates.compareStartDate, dates.compareEndDate];
   const valid = validateRange(dateRange);
@@ -158,6 +162,7 @@ export default function OverviewPage() {
           </div>
         </Section>
 
+        <div id="needs-attention" className="scroll-mt-20">
         <Section title="Needs attention">
           <a href={basePath + "/data-health"} className="block pb-3 text-sm underline">All accounting issues and checks</a>
           {s ? (
@@ -180,13 +185,14 @@ export default function OverviewPage() {
               <AttentionRow
                 label="Transfer pairs pending"
                 count={s.needsAttention.transferPairsPending}
-                href="/transfers"
+                href="/transfers?status=pending"
               />
             </ul>
           ) : (
             <div className="h-32 animate-pulse rounded bg-secondary" />
           )}
         </Section>
+        </div>
       </div>
 
       <div className="mt-4 grid gap-4 lg:grid-cols-2">

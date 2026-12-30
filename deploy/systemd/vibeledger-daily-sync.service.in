@@ -1,0 +1,11 @@
+[Unit]
+Description=VibeLedger daily Plaid collection
+After=network-online.target vibeledger.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=@REPO_ROOT@
+EnvironmentFile=@ENV_FILE@
+ExecStart=@REPO_ROOT@/.venv/bin/python @REPO_ROOT@/scripts/daily_sync.py
+TimeoutStartSec=11min

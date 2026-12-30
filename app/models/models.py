@@ -260,6 +260,8 @@ class SyncRun(Base):
 class ConnectSession(Base):
     __tablename__ = "connect_sessions"
 
+    purpose: Mapped[str] = mapped_column(String(32), default="bank", server_default="bank")
+
     id: Mapped[int] = mapped_column(primary_key=True)
     session_token: Mapped[str] = mapped_column(String(128), unique=True, index=True)
     user_id: Mapped[str] = mapped_column(String(128), default="default-user")
@@ -313,3 +315,117 @@ class BalanceCheckpoint(Base):
     opening_balance: Mapped[Decimal] = mapped_column(Numeric(16, 2))
     opening_posted: Mapped[Decimal] = mapped_column(Numeric(18, 2))
     latest_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class InvestmentSecurity(Base):
+    __tablename__ = 'investment_securities'
+    security_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    raw_json: Mapped[str] = mapped_column(Text)
+
+
+class InvestmentExposure(Base):
+    __tablename__ = 'investment_exposures'
+    security_id: Mapped[str] = mapped_column(ForeignKey('investment_securities.security_id'), primary_key=True)
+    stocks: Mapped[Decimal] = mapped_column(Numeric(9, 4))
+    bonds: Mapped[Decimal] = mapped_column(Numeric(9, 4))
+    cash: Mapped[Decimal] = mapped_column(Numeric(9, 4))
+    other: Mapped[Decimal] = mapped_column(Numeric(9, 4))
+    unknown: Mapped[Decimal] = mapped_column(Numeric(9, 4))
+    source: Mapped[str] = mapped_column(String(255))
+    as_of: Mapped[date] = mapped_column(Date)
+
+
+class InvestmentHolding(Base):
+    __tablename__ = 'investment_holdings'
+    __table_args__ = (UniqueConstraint('account_id', 'security_id'),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey('accounts.id'), index=True)
+    security_id: Mapped[str] = mapped_column(ForeignKey('investment_securities.security_id'))
+    quantity: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
+    value: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
+    currency: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    raw_json: Mapped[str] = mapped_column(Text)
+    is_current: Mapped[bool] = mapped_column(Boolean, default=True)
+    observed_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class InvestmentActivity(Base):
+    __tablename__ = 'investment_activity'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    provider_id: Mapped[str] = mapped_column(String(128), unique=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey('items.id'), index=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey('accounts.id'), index=True)
+    security_id: Mapped[str | None] = mapped_column(ForeignKey('investment_securities.security_id'), nullable=True)
+    date: Mapped[date] = mapped_column(Date)
+    amount: Mapped[Decimal] = mapped_column(Numeric(24, 8))
+    type: Mapped[str] = mapped_column(String(64))
+    raw_json: Mapped[str] = mapped_column(Text)
+    original_raw_json: Mapped[str] = mapped_column(Text)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    is_removed: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class InvestmentValuation(Base):
+    __tablename__ = 'investment_valuations'
+    __table_args__ = (UniqueConstraint('account_id', 'as_of_date'),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey('accounts.id'), index=True)
+    as_of_date: Mapped[date] = mapped_column(Date)
+    observed_at: Mapped[datetime] = mapped_column(DateTime)
+    value: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
+    currency: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    source: Mapped[str] = mapped_column(String(64), default='holdings_account_balance')
+    raw_json: Mapped[str] = mapped_column(Text)
+    original_raw_json: Mapped[str] = mapped_column(Text)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+
+
+class InvestmentActivityDecision(Base):
+    """A reversible classification tied to a provider record revision."""
+    __tablename__ = 'investment_activity_decisions'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    activity_id: Mapped[int] = mapped_column(ForeignKey('investment_activity.id'), index=True)
+    activity_revision: Mapped[int] = mapped_column(Integer)
+    classification: Mapped[str] = mapped_column(String(24))
+    status: Mapped[str] = mapped_column(String(24), default='active')
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    reversed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class InvestmentTransferDecision(Base):
+    """A reversible decision about two provider activity records."""
+    __tablename__ = 'investment_transfer_decisions'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    outgoing_id: Mapped[int] = mapped_column(ForeignKey('investment_activity.id'), index=True)
+    incoming_id: Mapped[int] = mapped_column(ForeignKey('investment_activity.id'), index=True)
+    outgoing_revision: Mapped[int] = mapped_column(Integer)
+    incoming_revision: Mapped[int] = mapped_column(Integer)
+    outgoing_activity_decision_id: Mapped[int | None] = mapped_column(ForeignKey('investment_activity_decisions.id'), nullable=True)
+    incoming_activity_decision_id: Mapped[int | None] = mapped_column(ForeignKey('investment_activity_decisions.id'), nullable=True)
+    decision: Mapped[str] = mapped_column(String(24))
+    status: Mapped[str] = mapped_column(String(24), default='active')
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    reversed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class InvestmentActivityWindow(Base):
+    """A successful provider request, not proof of complete history."""
+    __tablename__ = 'investment_activity_windows'
+    __table_args__ = (UniqueConstraint('account_id', 'start_date', 'end_date'),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey('accounts.id'), index=True)
+    start_date: Mapped[date] = mapped_column(Date)
+    end_date: Mapped[date] = mapped_column(Date)
+    observed_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class InvestmentSyncState(Base):
+    __tablename__ = 'investment_sync_state'
+    item_id: Mapped[int] = mapped_column(ForeignKey('items.id'), primary_key=True)
+    status: Mapped[str] = mapped_column(String(32), default='never')
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    error_type: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    window_start: Mapped[date | None] = mapped_column(Date, nullable=True)
+    window_end: Mapped[date | None] = mapped_column(Date, nullable=True)
+    account_ids_json: Mapped[str] = mapped_column(Text, default='[]')

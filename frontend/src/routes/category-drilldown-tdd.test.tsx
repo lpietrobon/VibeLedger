@@ -24,6 +24,7 @@ vi.mock("@/lib/api/client", () => ({
   getCategoryComparison: vi.fn(),
   getCategoryComparisonPeriod: vi.fn(),
   getTransactions: vi.fn(),
+  MAX_PAGE_SIZE: 500,
   getSpendingSummary: vi.fn(),
   getCumulativeSpending: vi.fn(),
   getSpendingTimeline: vi.fn(),
@@ -259,6 +260,7 @@ describe("PI-13 frozen category drilldown contract", () => {
       startDate: BOUNDS.startDate,
       endDate: "2032-04-15",
       limit: 500,
+      offset: 0,
       sort: "date",
       order: "desc",
     });
