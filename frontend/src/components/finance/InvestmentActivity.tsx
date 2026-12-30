@@ -1,15 +1,15 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { fetchInvestmentHistory, getInvestmentActivity } from "@/lib/api/client";
-import { formatCurrency, formatDate } from "@/lib/format";
+import { formatDate } from "@/lib/format";
 import { Section } from "./Section";
 
 type Props = { accountId: string; taxFilter: string; startDate: string; endDate: string };
 
 function money(value: number | null, currency: string | null) {
   if (value == null) return "—";
-  if (currency === "USD") return formatCurrency(value);
-  return `${value.toLocaleString("en-US", { maximumFractionDigits: 4 })} ${currency ?? "(currency unknown)"}`;
+  if (currency === "USD") return new Intl.NumberFormat("en-US", {style:"currency", currency:"USD", minimumFractionDigits:2, maximumFractionDigits:8}).format(value);
+  return `${value.toLocaleString("en-US", { maximumFractionDigits: 8 })} ${currency ?? "(currency unknown)"}`;
 }
 
 export function InvestmentActivity({ accountId, taxFilter, startDate, endDate }: Props) {
