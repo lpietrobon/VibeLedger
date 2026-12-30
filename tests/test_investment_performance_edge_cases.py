@@ -68,3 +68,19 @@ def test_decisions_require_revision_and_stale_activity_decision_is_not_reused():
             activity=db.get(InvestmentActivity,row['id']); activity.amount=-190; activity.revision+=1; db.commit()
         after=report(client); assert after['status']=='needs_review' and after['gain'] is None
         assert after['activity'][0]['decision_stale']
+
+
+def test_in_kind_transfer_does_not_assume_the_reported_amount_is_cash_value():
+    from app.models.models import InvestmentSecurity
+    item,(account,)=seed()
+    event(item,account,'shares transferred',date(2026,1,15),-200,'transfer','transfer')
+    with SessionLocal() as db:
+        db.add(InvestmentSecurity(security_id='shares',raw_json='{}'))
+        db.query(InvestmentActivity).filter_by(provider_id='shares transferred').one().security_id='shares'
+        db.commit()
+    with TestClient(app) as client:
+        result=report(client); row=result['activity'][0]
+        assert result['status']=='needs_review' and result['gain'] is None
+        assert 'deposit' not in row['allowed_classifications']
+        response=send(client,'/investments/activity-decisions',result['revision'],{'activity_id':row['id'],'classification':'deposit'})
+        assert response.status_code==422

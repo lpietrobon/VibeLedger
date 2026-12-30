@@ -95,6 +95,10 @@ def _activity_override_allowed(row, classification):
     if not _eligible(row):
         return False
     kind = (row.type or '').lower()
+    # A security transfer needs separately verified transfer value; Plaid's
+    # amount alone does not establish a cash-equivalent external flow.
+    if kind == 'transfer' and row.security_id is not None:
+        return False
     if classification == 'internal':
         return True
     if classification == 'deposit':
@@ -117,7 +121,7 @@ def _reviewed_transfer_candidate(db, row, decisions_by_activity=None):
         return decisions[0].classification, decisions[0].id
     classification = classify_activity(row)
     raw = _raw(row)
-    if classification == 'review' and ((row.type or '').lower() == 'transfer' or
+    if classification == 'review' and row.security_id is None and ((row.type or '').lower() == 'transfer' or
         ((row.type or '').lower() == 'cash' and str(raw.get('subtype') or '').lower() == 'transfer')):
         classification = 'withdrawal' if row.amount > 0 else 'deposit' if row.amount < 0 else 'review'
     return classification, None
@@ -235,6 +239,9 @@ def investment_performance_report(db, start_date=None, end_date=None, account_id
         separate.add((outgoing.id,incoming.id))
         if decision.decision == 'same_transfer':
             active_pairs.append((outgoing,incoming))
+            if abs(outgoing.amount) != abs(incoming.amount) and outgoing.account_id in scope and incoming.account_id in scope:
+                difference = abs(abs(outgoing.amount) - abs(incoming.amount))
+                result['reasons'].append(f'The confirmed transfer amounts differ by ${difference:.2f}; the difference affects estimated gain.')
             # The confirmation also supplies direction for an otherwise generic
             # transfer, including when the user views only one of the accounts.
             if outgoing.id in classifications: classifications[outgoing.id] = 'withdrawal'
@@ -250,7 +257,7 @@ def investment_performance_report(db, start_date=None, end_date=None, account_id
         else:
             record['classification'] = classifications[record['id']]
             if record['classification'] == 'review':
-                issues.append(f"{record['account_name']}: activity needs review or has changed.")
+                issues.append(f"{record['account_name']}: activity needs review, has changed, or cannot yet be valued.")
     candidates_out, candidates_in = [], []
     for row in rows:
         if row.id in excluded:
