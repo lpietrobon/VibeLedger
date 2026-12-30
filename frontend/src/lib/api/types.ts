@@ -10,6 +10,8 @@ export type InvestmentActivityItem = {
 export type InvestmentActivityResponse = {
   items: InvestmentActivityItem[]; total: number; limit: number; offset: number;
   has_more: boolean; history_verified: false; note: string;
+  coverage: Array<{account_id: number; account_name: string; requested_start_date: string | null;
+    requested_end_date: string | null; last_success_at: string | null; sync_status: string; in_latest_response: boolean}>;
 };
 
 export type InvestmentPerformance = {

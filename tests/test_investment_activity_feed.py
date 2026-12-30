@@ -50,3 +50,24 @@ def test_removed_records_are_not_displayed_and_missing_details_stay_missing():
         body=client.get('/investments/activity',headers=AUTH_HEADERS).json()
     assert body['total']==1 and body['items'][0]['name']=='unnamed'
     assert body['items'][0]['quantity'] is None and body['items'][0]['ticker_symbol'] is None
+
+
+def test_provider_trade_ingestion_is_visible_without_touching_spending():
+    from tests.test_investment_ingestion import Provider, START, END, seed as provider_seed, service
+    from app.models.models import Transaction
+    provider=Provider()
+    provider.activity['investment_transactions'][0].update(price=120, fees=1.25)
+    provider.holdings['securities'][0]['ticker_symbol']='TEST'
+    with SessionLocal() as db:
+        item=provider_seed(db)
+        service(provider).sync_item(db,item,START,END)
+        spending_before=[(t.plaid_transaction_id,t.amount) for t in db.query(Transaction).all()]
+    with TestClient(app) as client:
+        response=client.get('/investments/activity',params={'trades_only':True},headers=AUTH_HEADERS)
+    assert response.status_code==200
+    body=response.json(); row=body['items'][0]
+    assert (row['name'],row['ticker_symbol'],row['quantity'],row['price'],row['fees']) == ('Fund buy','TEST',10,120,1.25)
+    assert body['coverage'][0]['requested_start_date']==str(START)
+    assert body['coverage'][0]['requested_end_date']==str(END)
+    with SessionLocal() as db:
+        assert [(t.plaid_transaction_id,t.amount) for t in db.query(Transaction).all()] == spending_before

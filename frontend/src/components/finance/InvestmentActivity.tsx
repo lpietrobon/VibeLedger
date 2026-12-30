@@ -41,6 +41,10 @@ export function InvestmentActivity({ accountId, taxFilter, startDate, endDate }:
     <p className="mb-2 text-xs text-muted-foreground">Daily collection requests recent activity. To request older available history, refresh the selected investment connections; other accounts at the same institution may also be refreshed.</p>
     <button type="button" className="mb-2 text-sm underline disabled:opacity-40" disabled={fetching} onClick={() => void fetchHistory()}>{fetching ? "Requesting history…" : "Fetch available history"}</button>
     {message ? <p role="status" className="mb-2 text-sm">{message}</p> : null}
+    {data?.coverage?.length ? <details className="mb-3 text-xs text-muted-foreground"><summary className="cursor-pointer">Most recent requests by account</summary>
+      <ul className="mt-1 space-y-1">{data.coverage.map(account => <li key={account.account_id}>{account.account_name}: {account.requested_start_date && account.requested_end_date ? `${formatDate(account.requested_start_date)} to ${formatDate(account.requested_end_date)}` : "No successful request"} · {account.sync_status}{!account.in_latest_response ? " · absent from last response" : ""}</li>)}</ul>
+      <p className="mt-1">Request dates do not establish that all activity was returned.</p>
+    </details> : null}
     <label className="mb-3 block text-sm"><input type="checkbox" checked={tradesOnly} onChange={event => setTradesOnly(event.target.checked)} /> Trades only (buys and sells)</label>
     {query.isLoading ? <p role="status">Loading activity…</p> : null}
     {query.isError ? <p role="alert">Investment activity could not be loaded: {query.error.message}</p> : null}

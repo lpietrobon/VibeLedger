@@ -283,7 +283,20 @@ def investment_activity_feed(db, start_date=None, end_date=None, account_ids=Non
                      'quantity': value(raw, 'quantity'), 'price': value(raw, 'price'),
                      'fees': value(raw, 'fees'), 'amount': float(activity.amount),
                      'currency': currency(raw), 'status': raw.get('status')})
-    return {'items': rows, 'total': total, 'limit': limit, 'offset': offset,
+    coverage = []
+    for account in accounts:
+        state = db.get(InvestmentSyncState, account.item_id)
+        try:
+            latest_accounts = json.loads(state.account_ids_json) if state else []
+        except (TypeError, ValueError):
+            latest_accounts = []
+        coverage.append({'account_id':account.id, 'account_name':account.nickname or account.name,
+                         'requested_start_date':str(state.window_start) if state and state.window_start else None,
+                         'requested_end_date':str(state.window_end) if state and state.window_end else None,
+                         'last_success_at':state.last_success_at.isoformat() if state and state.last_success_at else None,
+                         'sync_status':state.status if state else 'never',
+                         'in_latest_response':account.id in latest_accounts})
+    return {'items': rows, 'total': total, 'limit': limit, 'offset': offset, 'coverage':coverage,
             'has_more': offset + len(rows) < total,
             'history_verified': False,
             'note': 'Activity is limited to records retrieved from Plaid. Requested dates do not guarantee complete provider history.'}
