@@ -12,6 +12,26 @@ export type InvestmentActivityResponse = {
   has_more: boolean; history_verified: false; note: string;
 };
 
+export type InvestmentPerformance = {
+  status: "unavailable" | "needs_review" | "partial" | "estimated";
+  history_verified: false; revision: number; qualification: string;
+  flow_start_date: string | null; flow_end_date: string | null;
+  start_date: string | null; end_date: string | null;
+  opening_value: number | null; closing_value: number | null;
+  deposits: number | null; withdrawals: number | null; net_contributions: number | null;
+  gain_net_contributions: number | null; gain: number | null; reasons: string[];
+  activity: Array<{ id: number; account_id: number; account_name: string; date: string; name: string;
+    type: string; subtype: string | null; amount: number; currency: string | null; classification: string;
+    decision_id: number | null; decision_stale: boolean; can_undo_decision: boolean; reviewable: boolean;
+    allowed_classifications: Array<"deposit" | "withdrawal" | "internal"> }>;
+  transfer_suggestions: Array<{outgoing_id: number; incoming_id: number; outgoing_date: string; incoming_date: string;
+    outgoing_account: string; incoming_account: string; outgoing_amount: number; incoming_amount: number}>;
+  transfer_suggestions_truncated: boolean;
+  transfer_decisions: Array<{id: number; decision: "same_transfer" | "separate"; stale: boolean;
+    outgoing_account: string; incoming_account: string; outgoing_date: string; incoming_date: string;
+    outgoing_amount: number; incoming_amount: number}>;
+};
+
 export type InvestmentSummary = {
   allocation?: { amounts: Record<string, number>; weights: Record<string, number | null>; coverage: string; excluded_holdings: number; holdings: Array<{security_id: string; account_id: number; value: number; source: string | null; as_of: string | null; weights: Record<string, number>}> };
   accounts: Array<{ account_id: number; name: string; subtype?: string | null; value: Money | null; currency: string | null; valuation_status: string; coverage: string; freshness: string; observed_at: string | null }>;

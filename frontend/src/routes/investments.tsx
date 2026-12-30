@@ -7,6 +7,7 @@ import { Section } from "@/components/finance/Section";
 import { KpiCard } from "@/components/finance/KpiCard";
 import { InvestmentAllocation } from "@/components/finance/InvestmentAllocation";
 import { InvestmentActivity } from "@/components/finance/InvestmentActivity";
+import { InvestmentPerformance } from "@/components/finance/InvestmentPerformance";
 import { getInvestmentSummary } from "@/lib/api/client";
 import { formatCurrency, formatDate } from "@/lib/format";
 
@@ -49,7 +50,7 @@ export default function InvestmentsPage() {
   const controlClass = "min-w-0 w-full rounded-md border border-input bg-background px-2 py-1";
 
   return <AppShell>
-    <div className="mb-4"><h1 className="text-xl font-semibold tracking-tight">Investments</h1><p className="text-sm text-muted-foreground">Observed account values and holdings. Performance will appear when supported.</p></div>
+    <div className="mb-4"><h1 className="text-xl font-semibold tracking-tight">Investments</h1><p className="text-sm text-muted-foreground">Observed account values, holdings, and provider-reported activity.</p></div>
     <div className="mb-4 grid grid-cols-2 gap-3 lg:max-w-xl">
       <label className="grid min-w-0 gap-1 text-sm">
         Investment scope
@@ -88,7 +89,7 @@ export default function InvestmentsPage() {
     ) : null}
     {data?.state === "empty" ? <p className="rounded-lg border border-border bg-card p-6 text-sm">No observed valuation is available for the selected dates. This is not a zero balance.</p> : null}
     {data?.state === "available" ? <>
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3"><KpiCard label="Total observed value" value={data.total_value == null ? "Unavailable" : formatCurrency(data.total_value, { compact: true })} tone="net" /><KpiCard label="Gain" value={data.gain == null ? "Not available" : formatCurrency(data.gain, { compact: true })} tone="income" /></div>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3"><KpiCard label="Total observed value" value={data.total_value == null ? "Unavailable" : formatCurrency(data.total_value, { compact: true })} tone="net" /></div>
       <p className="mt-3 text-xs text-muted-foreground">As of {data.as_of.observed_at ? formatDate(data.as_of.observed_at.slice(0, 10)) : "unknown"} · {data.as_of.provenance ?? "missing"} · {data.completeness} · {data.history_coverage} · effective {data.effective_range.start_date ?? "since tracked"} to {data.effective_range.end_date ?? "latest"} · observed {data.first_observed_date ?? "unknown"} to {data.last_observed_date ?? "unknown"}</p>
       <p className="mt-1 text-xs text-muted-foreground">
         Portfolio totals require supported USD valuations. Duplicate-account coverage: {data.duplicate_account_coverage}.
@@ -100,6 +101,6 @@ export default function InvestmentsPage() {
       <InvestmentAllocation data={data} />
       <Section title="Observed value history" className="mt-4"><div className="overflow-x-auto"><table className="w-full text-left text-sm"><caption className="sr-only">Observed value history; exact dates and provenance</caption><thead><tr><th className="py-2">Date</th><th className="py-2">Value</th><th className="py-2">Provenance</th></tr></thead><tbody>{data.history.map((h, i) => <tr key={`${h.account_id}-${h.date}-${i}`} className="border-t border-border"><td className="py-2">{h.date}</td><td className="py-2">{holdingMoney(h.value, h.currency)}</td><td className="py-2">{h.provenance}</td></tr>)}</tbody></table></div></Section>
     </> : null}
-    {data && data.state !== "not_connected" ? <InvestmentActivity accountId={accountId} taxFilter={taxFilter} startDate={rangeStart ?? ""} endDate={rangeEnd ?? ""} /> : null}
+    {data && data.state !== "not_connected" ? <><InvestmentPerformance accountId={accountId} taxFilter={taxFilter} startDate={rangeStart ?? ""} endDate={rangeEnd ?? ""} /><InvestmentActivity accountId={accountId} taxFilter={taxFilter} startDate={rangeStart ?? ""} endDate={rangeEnd ?? ""} /></> : null}
   </AppShell>;
 }
