@@ -37,7 +37,7 @@ export function InvestmentActivity({ accountId, taxFilter, startDate, endDate }:
     finally { setFetching(false); }
   }
   return <Section title="Investment activity" className="mt-4">
-    <p className="mb-3 text-xs text-muted-foreground">Provider-reported trades and other activity. History depends on what Plaid and your institution supplied; it may be incomplete. Amount signs follow Plaid’s convention.</p>
+    <p className="mb-3 text-xs text-muted-foreground">Provider-reported trades and other activity. History depends on what Plaid and your institution supplied; it may be incomplete. Positive amounts generally debit the account, such as a purchase; negative amounts generally credit it, such as a sale.</p>
     <p className="mb-2 text-xs text-muted-foreground">Daily collection requests recent activity. To request older available history, refresh the selected investment connections; other accounts at the same institution may also be refreshed.</p>
     <button type="button" className="mb-2 text-sm underline disabled:opacity-40" disabled={fetching} onClick={() => void fetchHistory()}>{fetching ? "Requesting history…" : "Fetch available history"}</button>
     {message ? <p role="status" className="mb-2 text-sm">{message}</p> : null}
