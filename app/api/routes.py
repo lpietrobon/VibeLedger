@@ -2588,6 +2588,19 @@ def investments_summary(start_date: date | None = None, end_date: date | None = 
     return investment_summary(db, start_date, end_date, account_ids, tax_filter)
 
 
+@router.get('/investments/activity')
+def investments_activity(start_date: date | None = None, end_date: date | None = None,
+                         account_ids: list[int] | None = Query(None), tax_filter: str = 'all',
+                         trades_only: bool = False, limit: int = Query(50, ge=1, le=200),
+                         offset: int = Query(0, ge=0), db: Session = Depends(get_db)):
+    from app.services.investment_sync import investment_activity_feed
+    if (start_date is None) != (end_date is None) or (start_date and start_date > end_date):
+        raise HTTPException(422, 'investment date bounds must be ordered and supplied together')
+    if tax_filter not in {'all', 'taxable', 'tax-deferred', 'roth'}:
+        raise HTTPException(422, 'unsupported investment tax filter')
+    return investment_activity_feed(db, start_date, end_date, account_ids, tax_filter, trades_only, limit, offset)
+
+
 class ExposureUpdate(BaseModel):
     stocks: Decimal = Field(ge=0, le=100, decimal_places=4)
     bonds: Decimal = Field(ge=0, le=100, decimal_places=4)

@@ -244,6 +244,51 @@ def selected_investment_accounts(db, account_ids=None, tax_filter='all'):
     return [account for account in query.all() if tax_matches(account)]
 
 
+def investment_activity_feed(db, start_date=None, end_date=None, account_ids=None, tax_filter='all',
+                             trades_only=False, limit=50, offset=0):
+    """Return the Plaid-reported activity, including trade details, without changing the ledger."""
+    accounts = selected_investment_accounts(db, account_ids, tax_filter)
+    by_id = {account.id: account for account in accounts}
+    query = (db.query(InvestmentActivity, InvestmentSecurity)
+             .outerjoin(InvestmentSecurity, InvestmentActivity.security_id == InvestmentSecurity.security_id)
+             .join(Item, InvestmentActivity.item_id == Item.id)
+             .filter(InvestmentActivity.account_id.in_(by_id), InvestmentActivity.is_removed.is_(False),
+                     Item.status == 'active'))
+    if start_date is not None:
+        query = query.filter(InvestmentActivity.date >= start_date, InvestmentActivity.date <= end_date)
+    if trades_only:
+        query = query.filter(InvestmentActivity.type.in_(['buy', 'sell']))
+    total = query.count()
+    page = query.order_by(InvestmentActivity.date.desc(), InvestmentActivity.id.desc()).limit(limit).offset(offset).all()
+    def metadata(raw):
+        try:
+            result = json.loads(raw)
+            return result if isinstance(result, dict) else {}
+        except (TypeError, ValueError):
+            return {}
+    def value(raw, key):
+        try:
+            result = number(raw.get(key))
+            return float(result) if result is not None else None
+        except ValueError:
+            return None
+    rows = []
+    for activity, security in page:
+        raw, sec = metadata(activity.raw_json), metadata(security.raw_json if security else '{}')
+        account = by_id[activity.account_id]
+        rows.append({'id': activity.id, 'account_id': activity.account_id,
+                     'account_name': account.nickname or account.name, 'date': activity.date.isoformat(),
+                     'name': raw.get('name'), 'type': activity.type, 'subtype': raw.get('subtype'),
+                     'security_name': sec.get('name'), 'ticker_symbol': sec.get('ticker_symbol'),
+                     'quantity': value(raw, 'quantity'), 'price': value(raw, 'price'),
+                     'fees': value(raw, 'fees'), 'amount': float(activity.amount),
+                     'currency': currency(raw), 'status': raw.get('status')})
+    return {'items': rows, 'total': total, 'limit': limit, 'offset': offset,
+            'has_more': offset + len(rows) < total,
+            'history_verified': False,
+            'note': 'Activity is limited to records retrieved from Plaid. Requested dates do not guarantee complete provider history.'}
+
+
 def investment_summary(db, start_date=None, end_date=None, account_ids=None, tax_filter='all'):
     now=utcnow().replace(tzinfo=timezone.utc); accounts=[]; holdings=[]; history=[]; snapshot_dates=[]; total=Decimal(0); complete=True
     for a in selected_investment_accounts(db, account_ids, tax_filter):
